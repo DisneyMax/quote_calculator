@@ -25,6 +25,10 @@ export function matchesMaterialSearch(item, typeLabel, sources, words) {
   return words.every(word => searchable.includes(word));
 }
 
+export function canonicalStockUnit(unit) {
+  return /^meteres?$/i.test(unit?.trim() ?? "") ? "meters" : unit;
+}
+
 export function quoteMaterialNeeds(lines, materials) {
   const needs = new Map();
   for (const line of lines) {
@@ -32,7 +36,7 @@ export function quoteMaterialNeeds(lines, materials) {
     const use = scaled(line.totalUsage, 9);
     if (!use) continue;
     const { id, unit } = line.material;
-    const key = JSON.stringify([id, unit]);
+    const key = JSON.stringify([id, canonicalStockUnit(unit)]);
     const entry = needs.get(key) ?? { id, unit, label: line.label, use: 0n };
     entry.use += use;
     needs.set(key, entry);
@@ -40,7 +44,7 @@ export function quoteMaterialNeeds(lines, materials) {
   const stock = new Map(materials.map(item => [item.id, item]));
   return Array.from(needs.values(), ({ id, unit, label, use }) => {
     const item = stock.get(id);
-    const matchingUnit = item?.unit === unit;
+    const matchingUnit = canonicalStockUnit(item?.unit) === canonicalStockUnit(unit);
     let availability = "unavailable";
     if (matchingUnit) {
       const lower = scaled(item.stock, 9);
@@ -58,7 +62,7 @@ export function applyQuoteUsage(materials, uses, product, date) {
   for (const { id, unit, amount } of uses) {
     if (scaled(amount) === 0n) continue;
     const item = next.get(id);
-    if (!item || item.unit !== unit) throw new Error("A material is missing or its unit has changed. Check the library before recording its usage.");
+    if (!item || canonicalStockUnit(item.unit) !== canonicalStockUnit(unit)) throw new Error("A material is missing or its unit has changed. Check the library before recording its usage.");
     try {
       next.set(id, recordStock(item, { kind: "use", amount, note: product, date }));
       recorded = true;
