@@ -193,3 +193,78 @@ export function applyActualsToRecipe(template, job, amounts) {
   });
   return { recipe, changed };
 }
+
+// Job economics use the agreed order value. Cash collection is tracked separately.
+export function jobEconomics(job, recorded=job.actualJob) {
+  const {input}=job;
+  const {estimated,actual}=calculateActualJob(input,recorded.amounts);
+  const charged={...input,shippingChargeCents:(input.shippingChargeCents??0)+(job.additionalShippingCents??0)};
+  const order=calculateQuote(charged);
+  const payments=job.payments??(job.payment?[job.payment]:[]);
+  const paid=payments.reduce((sum,p)=>sum+p.cents,0);
+  const tax=payments.reduce((sum,p)=>sum+Math.sign(p.cents)*(p.book?.tax??0),0);
+  const revenue=order.customerTotalCents-tax;
+  const recordedFees=payments.reduce((sum,p)=>sum+(p.book?.fee??0),0);
+  const paidFeesKnown=paid===order.customerTotalCents && recordedFees>0;
+  const shipping=recorded.shippingCents??order.shippingCents;
+  const fees=recorded.feeCents??(paidFeesKnown?recordedFees:order.feeCents);
+  integer(shipping,"Job shipping");
+  integer(fees,"Job fees");
+  const profit=revenue-actual.productionCents-shipping-fees;
+  const sum=(quote,types,key)=>quote.lines.reduce((s,l)=>s+(types.includes(l.category)?l[key]:0),0);
+  const ownerCost=sum(actual,["ownerLabor"],"amountCents");
+  const ownerMinutes=sum(actual,["ownerLabor"],"minutes");
+  const ownerEarnings=ownerMinutes?profit+ownerCost:0;
+  const materials=q=>sum(q,["material","packaging"],"amountCents");
+  const minutes=q=>sum(q,["labor","ownerLabor"],"minutes");
+  const machine=q=>sum(q,["machine"],"minutes");
+  const differences=actual.lines.map((line,i)=>({
+    label:line.label||line.category, category:line.category,
+    unit:line.material?.unit||(["labor","ownerLabor","machine"].includes(line.category)?"min":"units"),
+    quoted:estimated.lines[i].totalUsage,used:line.totalUsage,
+    delta:Number(line.totalUsage)-Number(estimated.lines[i].totalUsage),
+    cost:line.amountCents-estimated.lines[i].amountCents
+  })).filter(row=>row.delta!==0);
+  return {job,estimated,actual,revenue,profit,shipping,fees,tax,
+    shippingSource:recorded.shippingCents==null?"quoted":"recorded",
+    feeSource:recorded.feeCents!=null?"recorded":paidFeesKnown?"payments":"estimated",
+    outstanding:order.customerTotalCents-paid,
+    margin:revenue>0?profit/revenue:null,
+    ownerCost,ownerMinutes,ownerEarnings,hourly:ownerMinutes?ownerEarnings*60/ownerMinutes:null,
+    profitDelta:profit-estimated.profitCents,
+    materialDelta:materials(actual)-materials(estimated),
+    laborDelta:minutes(actual)-minutes(estimated),
+    machineDelta:machine(actual)-machine(estimated),differences};
+}
+
+export function summarizeJobs(rows) {
+  const sum=key=>rows.reduce((s,r)=>s+r[key],0);
+  const revenue=sum("revenue"),profit=sum("profit"),ownerMinutes=sum("ownerMinutes");
+  const units=rows.reduce((s,r)=>s+r.job.input.quantity,0);
+  return {count:rows.length,units,revenue,profit,margin:revenue>0?profit/revenue:null,
+    perItem:units?profit/units:null,ownerMinutes,hourly:ownerMinutes?sum("ownerEarnings")*60/ownerMinutes:null,
+    profitDelta:sum("profitDelta"),materialDelta:sum("materialDelta"),laborDelta:sum("laborDelta"),
+    machineDelta:sum("machineDelta"),outstanding:sum("outstanding")};
+}
+
+export function rankProducts(rows) {
+  const products=new Map();
+  for(const row of rows) {
+    const name=row.job.input.product.trim()||"Untitled product";
+    if(!products.has(name)) products.set(name,[]);
+    products.get(name).push(row);
+  }
+  return [...products].map(([name,group])=>({name,...summarizeJobs(group)}))
+    .sort((a,b)=>b.profit-a.profit || a.name.localeCompare(b.name));
+}
+
+// Retain the original selling terms for a repeat order. Strip customer-specific data.
+export function repeatPrice(job,target=job.input.targetBasisPoints) {
+  const {input,actualJob}=job;
+  const {recipe}=applyActualsToRecipe(input,input,actualJob.amounts);
+  const {customer,shippingDestinations,depositTerms,additionalShippingCents,...terms}=input;
+  const repeat={...terms,recipe,shippingCents:actualJob.shippingCents??input.shippingCents??0,targetBasisPoints:target};
+  if(!calculateQuote(repeat).productionCents) throw new RangeError("Add production costs before pricing a repeat order.");
+  const priceCents=solvePrice(repeat,target);
+  return {...repeat,priceCents};
+}

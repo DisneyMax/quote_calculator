@@ -128,6 +128,7 @@ export function restoreSummary(before,incoming,after){
   function counts(data){
     return {
       jobs:data.quotes.length,
+      "purchase orders":data.purchaseOrders?.length||0,
       payments:data.quotes.flatMap(paymentRows).filter(p=>p.kind==="Payment").length,
       refunds:data.quotes.flatMap(paymentRows).filter(p=>p.kind==="Customer refund").length,
       "stock movements":data.materials.reduce((sum,m)=>sum+(m.movements?.length||0),0),
@@ -173,4 +174,39 @@ export async function restoreDocuments(data,documents){
       await documentBytes(id);
     }catch{ throw Error("Could not restore attachment · "+name) }
   }
+}
+
+// Signed amounts for the cash-based dashboard. Sales tax stays separate from revenue.
+export function cashBreakdown(row) {
+  const net=cash(row);
+  if(!row.paid || row.review) return {revenue:0,expenses:0,net};
+  const direction=row.kind==="Payment"?1:row.kind==="Customer refund"?-1:0;
+  const revenue=direction*(row.cents-(row.tax||0));
+  const expenses=direction?(row.fee||0):-net;
+  return {revenue,expenses,net};
+}
+
+export function contributesTo(row,metric){
+  if(!metric) return true;
+  if(metric==="net") return !!row.paid && !row.review;
+  return cashBreakdown(row)[metric]!==0;
+}
+
+export function monthToDate(rows,today){
+  const start=today.slice(0,7)+"-01";
+  const totals={revenue:0,expenses:0,net:0};
+  for(const row of rows){
+    if(!row.paid || row.paid<start || row.paid>today) continue;
+    const breakdown=cashBreakdown(row);
+    for(const key of Object.keys(totals)) totals[key]+=breakdown[key];
+  }
+  return totals;
+}
+
+export function paymentPriority(stage,balance,depositRemaining,accepted,completed,today){
+  const outstanding=["accepted","completed"].includes(stage)&&balance>0;
+  const finalLate=stage==="completed" && completed && completed<today;
+  const depositLate=depositRemaining>0 && accepted && accepted<today;
+  const overdue=outstanding ? finalLate?balance:depositLate?Math.min(balance,depositRemaining):0 : 0;
+  return {outstanding,overdue};
 }

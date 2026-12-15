@@ -108,14 +108,15 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 .saved-quote-facts dd { text-align: left; }
 .quote-delete-action { margin-top: 5px; color: #843a28; }
 .saved-quote-row > .actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) max-content;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
 }
-.saved-quote-row .quote-primary { grid-column: 1; grid-row: 1; }
-.saved-quote-row .quote-transition { grid-column: 2; grid-row: 1; }
-.saved-quote-row .quote-more { grid-column: 3; grid-row: 1; position: relative; }
-.quote-payment-actions { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 8px; }
+.saved-quote-row .quote-primary { width: min(11rem, 100% - 4.5rem); }
+.saved-quote-row .quote-transition { flex: 1 0 7rem; }
+.saved-quote-row .quote-more { position: relative; }
+.quote-payment-actions { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
 .saved-quote-row .quote-more > .actions {
   position: absolute;
   inset-inline-end: 0;
@@ -355,3 +356,82 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 #calendar-triage h3 {margin:0;font-size:1rem}
 #calendar-triage button {display:block;width:100%;text-align:left;margin-top:8px;overflow-wrap:anywhere}
 .selling-total {display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;padding:12px;background:#eeede5;border-radius:8px;font-weight:650}
+
+#dashboard-view {display:grid;gap:22px}
+#dashboard-date {color:var(--muted);font-size:.94rem}
+#dashboard-view h2 {margin-bottom:14px}
+#dashboard-money, .dashboard-columns {display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+#dashboard-money button {display:grid;gap:9px;padding:18px;position:relative;text-align:left;min-width:0;border-radius:12px;border-color:var(--border)}
+#dashboard-money button span {padding-right:20px}
+#dashboard-money strong {font:500 clamp(1.4rem,2.5vw,2.15rem)/1.1 Georgia,serif;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#dashboard-view small {font-size:.82rem;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+#dashboard-money [data-metric="net"] {background:#30392d;color:white}
+#dashboard-money [data-metric="net"]:hover {background:#465240}
+#dashboard-money [data-metric="net"] small {color:#e4ebdf}
+#dashboard-money button::after {content:"↗";position:absolute;right:14px;top:14px;font-size:1rem}
+.dashboard-columns {grid-template-columns:minmax(0,2fr) minmax(245px,1fr);align-items:start}
+.dashboard-actions {display:grid;gap:10px}
+.dashboard-actions button {min-height:44px}
+#dashboard-tasks button {display:grid;grid-template-columns:2rem minmax(9rem,1fr) minmax(0,1fr) 1rem;align-items:center;gap:12px;text-align:left;width:100%;padding:11px 4px;border:0;border-top:1px solid var(--border);border-radius:0}
+#dashboard-tasks button::after {content:"›";font-size:1.3rem;color:var(--muted);justify-self:end}
+#dashboard-tasks .task-count {padding:6px 1px;text-align:center;background:#eeede5;color:var(--muted);border-radius:7px}
+#dashboard-tasks .has-work .task-count {background:#f8e5d6;color:#843a28}
+#dashboard-tasks button:focus-visible {position:relative}
+#dashboard-feedback:empty {display:none}
+@media(max-width:900px){
+ #dashboard-money {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .dashboard-columns {grid-template-columns:1fr}
+ .dashboard-actions {grid-template-columns:1fr 1fr}
+}
+@media(max-width:520px){
+ #dashboard-money {gap:8px}
+ #dashboard-money button {padding:12px;align-content:start}
+ #dashboard-money button::after {right:8px;top:10px}
+ #dashboard-tasks button {grid-template-columns:2rem minmax(0,1fr) 1rem;gap:4px 10px}
+ #dashboard-tasks .task-count,#dashboard-tasks button::after {grid-row:1 / 3}
+ #dashboard-tasks button::after {grid-column:3}
+ #dashboard-tasks small {grid-column:2}
+}
+#dashboard-payment:disabled {background:#f5f3ee;color:var(--muted);cursor:not-allowed}
+
+.inventory-figures {display:flex;flex-wrap:wrap;gap:6px 22px;margin:8px 0;font-variant-numeric:tabular-nums}
+.inventory-figures div {display:grid;gap:3px;padding:0}
+.inventory-figures dt {font-size:.8rem;color:var(--muted)}
+.inventory-figures dd {text-align:left;font-weight:600}
+.inventory-figures div:last-child dd {color:#344c31}
+.reservation-list summary {cursor:pointer;font-weight:600}
+.reservation-list button {display:block;margin-top:6px;text-align:left;max-width:100%;overflow-wrap:anywhere}
+
+#purchasing .panel-heading {margin:18px 0 10px;flex-wrap:wrap}
+#po-dialog {width:min(850px,95vw);max-height:92dvh;border:1px solid var(--border);border-radius:12px;color:inherit;background:var(--paper)}
+#po-dialog::backdrop {background:#252a2360}
+#po-lines fieldset {min-width:0;border:1px solid var(--border);border-radius:8px}
+#po-lines legend {font-weight:650;overflow-wrap:anywhere}
+#po-list .record, #restock-list .record {align-items:start}
+:is(#po-list,#restock-list) .record-identity {flex:1 1 18rem}
+#po-error:empty {display:none}
+#po-error {margin-top:12px}
+#po-count {font-weight:400;color:var(--muted)}
+#purchasing .record .actions {max-width:100%}
+
+#insights {min-width:0;overflow:visible}
+#insights h3 {font-size:1rem;margin:22px 0 9px}
+#insights .panel-heading {align-items:baseline;flex-wrap:wrap}
+#insight-status {color:var(--muted);font-size:.9rem}
+#insights .plan-overview {font-variant-numeric:tabular-nums}
+#insights .plan-overview div {min-width:0;overflow-wrap:anywhere}
+#insights .table-scroll {max-width:100%;margin-block:10px}
+.insight-table {font-size:.9rem;font-variant-numeric:tabular-nums}
+.insight-table :is(td,th):not(:first-child) {text-align:right;white-space:nowrap}
+.insight-table tbody tr:nth-child(odd) {background:#f5f3ee}
+.insight-job {border-top:1px solid var(--border);padding:5px 2px;margin-top:8px;overflow-wrap:anywhere}
+.insight-job summary strong {float:right;margin-left:12px}
+.insight-job summary::after {display:block;content:"";clear:both}
+.repeat-price {display:flex;gap:14px;align-items:end;flex-wrap:wrap;padding:14px;background:#f5f3ee;border-radius:8px}
+.repeat-price label {width:9rem}
+.repeat-price p {flex:1 1 15rem;align-self:center}
+#insights button:disabled {opacity:.6;cursor:default}
+@media(max-width:680px){
+  .insight-job summary strong {display:block;float:none;margin:6px 0 0 16px}
+  #insights .plan-overview {grid-template-columns:repeat(2,minmax(0,1fr))}
+}

@@ -14,7 +14,8 @@
   </header>
   <main>
     <nav class="workspace-nav" aria-label="Workspace">
-      <button type="button" data-view="quote-view" aria-pressed="true">Quote</button>
+      <button type="button" data-view="dashboard-view" aria-pressed="true">Dashboard</button>
+      <button type="button" data-view="quote-view" aria-pressed="false">Quote</button>
       <button type="button" data-view="saved-view" aria-pressed="false">Quotes and jobs</button>
       <button type="button" data-view="library-view" aria-pressed="false">Material library</button>
       <button type="button" data-view="rates-view" aria-pressed="false">Shop rates</button>
@@ -24,7 +25,51 @@
     </nav>
     <p id="workspace-status" role="status" hidden></p>
     <p id="workspace-revision-status" class="hint" role="status"></p>
-    <div id="quote-view">
+    <section id="dashboard-view" aria-labelledby="dashboard-heading">
+      <div class="panel-heading">
+        <h1 id="dashboard-heading">Business dashboard</h1>
+        <time id="dashboard-date"></time>
+      </div>
+      <section aria-labelledby="money-heading">
+        <h2 id="money-heading">Financial overview</h2>
+        <div id="dashboard-money"></div>
+        <p class="hint">Month to date, based on reviewed payments. Revenue excludes sales tax. Net cash includes tax collected. Outstanding balances cover all accepted and completed jobs.</p>
+      </section>
+      <div class="dashboard-columns">
+        <section class="panel">
+          <h2>Today’s priorities</h2>
+          <div id="dashboard-tasks"></div>
+          <p class="hint">Start and ship dates include overdue work. Deposits are due on acceptance and balances on completion. Unpaid amounts become overdue the following day.</p>
+        </section>
+        <section class="panel">
+          <h2>Quick actions</h2>
+          <div class="dashboard-actions">
+            <button type="button" id="dashboard-quote" class="primary-action">New quote</button>
+            <button type="button" id="dashboard-payment">Record payment</button>
+            <button type="button" id="dashboard-expense">Record expense</button>
+            <button type="button" id="dashboard-material">Add material</button>
+          </div>
+          <p id="dashboard-feedback" role="status" class="hint"></p>
+        </section>
+      </div>
+      <section class="panel" id="insights" aria-labelledby="insights-heading">
+        <div class="panel-heading">
+          <h2 id="insights-heading">Profitability &amp; pricing</h2>
+          <button id="insight-export">Export insights CSV</button>
+        </div>
+        <p class="hint">Completed jobs with recorded actuals. Profit uses order value, including outstanding balances, less recorded sales tax, production, shipping and fees. Monthly overhead and income tax are excluded.</p>
+        <div class="book-fields">
+          <label>Completion month<input id="insight-month" type="month"></label>
+          <label>Product<select id="insight-product"></select></label>
+          <label>Channel<select id="insight-channel"></select></label>
+          <button id="insight-clear">Clear filters</button>
+        </div>
+        <p id="insight-status" role="status"></p>
+        <div id="insight-results"></div>
+        <div id="insight-pending"></div>
+      </section>
+    </section>
+    <div id="quote-view" hidden>
     <div class="page-heading">
       <div><h1>Quote calculator</h1><p>Price an order from your materials, shop time, and selling costs.</p></div>
       <div class="actions"><button type="button" id="new-quote" class="primary-action">New quote</button><details class="secondary-actions"><summary>More quote actions</summary><button type="button" id="load-sample">Load sample quote</button></details></div>
@@ -214,12 +259,46 @@
     </div>
     <section id="library-view" class="panel" hidden aria-labelledby="library-heading">
       <h1 id="library-heading" tabindex="-1">Material library</h1>
-      <p class="hint">Track stock in the same unit you use in recipes. Quotes estimate usage without changing stock on hand.</p>
+      <p class="hint">Accepted jobs reserve materials until you save actual usage. Available stock is what’s left for new orders. Low-stock alerts use the lower end of that range.</p>
       <div class="inline-controls">
         <label>Search materials<input id="material-search" type="search" placeholder="Name, supplier, or SKU"></label>
-        <label>Stock filter<select id="material-stock-filter"><option value="all">All materials</option><option value="low">Low stock</option><option value="available">In stock</option></select></label>
+        <label>Stock filter<select id="material-stock-filter"><option value="all">All materials</option><option value="low">Low stock</option><option value="available">Available for new orders</option><option value="reserved">Reserved</option><option value="short">Reservation shortages</option></select></label>
       </div>
       <div class="actions"><button type="button" id="open-material-form" class="primary-action">Add material</button></div>
+      <details id="purchasing" class="import-panel">
+        <summary>Purchase orders &amp; restocking <span id="po-count"></span></summary>
+        <div class="panel-heading"><h2>Restock suggestions</h2><button type="button" id="po-new">New purchase order</button></div>
+        <p class="hint">We suggest enough whole packs to bring available stock above its low-stock threshold. Ordered quantities count toward this target. Drafts and incoming stock stay out of available stock until received.</p>
+        <div id="restock-list"></div>
+        <div class="panel-heading"><h2>Purchase orders</h2>
+          <label>Show<select id="po-filter"><option value="open">Drafts and incoming</option><option value="history">Received and cancelled</option><option value="all">All orders</option></select></label>
+        </div>
+        <div id="po-list"></div>
+        <p role="status" id="po-feedback"></p>
+      </details>
+      <dialog id="po-dialog" aria-labelledby="po-heading">
+        <form id="po-form">
+          <h2 id="po-heading">New purchase order</h2>
+          <p class="hint" id="po-help"></p>
+          <div class="book-fields" id="po-fields">
+            <label>Supplier<input name="vendor" list="po-vendors" required maxlength="120"></label>
+            <datalist id="po-vendors"></datalist>
+            <label>Supplier order number<input name="order" required maxlength="100"></label>
+            <label>Order date<input type="date" name="date" required></label>
+            <label>Expected delivery<input type="date" name="expected"></label>
+            <label>Shipping, tax and fees ($)<input type="number" min="0" step="0.01" name="shipping" required></label>
+          </div>
+          <div id="po-lines"></div>
+          <div class="inline-controls" id="po-picker"><label>Material<select id="po-material"></select></label><button id="po-add" type="button">Add line</button></div>
+          <p id="po-total" class="selling-total" role="status"></p>
+          <p id="po-error" class="loss" role="alert"></p>
+          <div class="actions">
+            <button id="po-close" type="button">Close</button>
+            <button id="po-draft" value="draft">Save draft</button>
+            <button class="primary-action" id="po-confirm" value="ordered">Mark ordered</button>
+          </div>
+        </form>
+      </dialog>
       <details class="import-panel" id="material-import-panel">
         <summary>Import materials</summary>
         <p class="hint">Choose a Rocky Mountain Leather Supply or BuckleGuy order confirmation, a BuckleGuy invoice, or a material CSV or JSON file. Review the rows and choose whether to update matching materials. Recognized PDF orders are saved to Bookkeeping for review even if you discard material drafts. CSV and JSON imports only affect the library.</p>
@@ -355,6 +434,7 @@
       <p>Record payments on the job. Only reviewed, paid entries affect cash. Refunds reopen the job balance.</p>
       <form id="book-filters" class="book-fields">
         <label>View<select name="view"><option>Register</option><option>Needs review</option><option>Month-end review</option></select></label>
+        <label>Cash activity<select name="metric"><option value="">All entries</option><option value="revenue">Revenue</option><option value="expenses">Expenses and fees</option><option value="net">Net cash flow</option></select></label>
         <label>From<input type="date" name="from"></label><label>Through<input type="date" name="through"></label>
         <label>Category<input name="category" type="search"></label><label>Vendor<input name="vendor" type="search"></label>
         <label>Customer<input name="customer" type="search"></label><label>Job<input name="product" type="search"></label>
@@ -390,7 +470,7 @@
       <div class="fields" id="saved-quote-filters">
         <label>Search quotes and jobs<input id="saved-quote-search" type="search" placeholder="Product, customer, or reference"></label>
         <label>Stage<select id="saved-quote-stage"><option value="">All stages</option><option value="draft">Draft</option><option value="ready">Ready to send</option><option value="sent">Sent</option><option value="accepted">Accepted</option><option value="completed">Completed</option></select></label>
-        <label>Payment<select id="saved-quote-payment"><option value="">Any payment status</option><option value="due">Balance due</option><option value="paid">Paid in full</option></select></label>
+        <label>Payment<select id="saved-quote-payment"><option value="">Any payment status</option><option value="due">Balance due</option><option value="outstanding">Outstanding orders</option><option value="overdue">Overdue payments</option><option value="paid">Paid in full</option></select></label>
         <label>Job actuals<select id="saved-quote-actuals"><option value="">Any actuals status</option><option value="pending">Actuals pending</option><option value="recorded">Actuals recorded</option></select></label>
       </div>
       <p id="payment-filter-feedback" class="hint payment-confirmation" hidden></p>
@@ -458,7 +538,7 @@
           <button id="save-capacity">Save capacity</button>
         </div>
         <div id="calendar-capacity"></div>
-        <div class="panel-heading"><h3>Job schedules</h3><label>Show<select id="calendar-filter"><option value="active">Active jobs and pending shipping</option><option value="history">Completed history</option></select></label></div><div id="calendar-jobs"></div>
+        <div class="panel-heading"><h3>Job schedules</h3><label>Show<select id="calendar-filter"><option value="active">Active jobs and pending shipping</option><option value="history">Completed history</option><option value="start">Start today or overdue</option><option value="ship">Ship today or overdue</option></select></label></div><div id="calendar-jobs"></div>
         <p id="calendar-status" role="status"></p>
       </section>
     </section>
@@ -655,6 +735,11 @@
       <div class="table-scroll"><table class="actuals-table"><thead><tr>
         <th scope="col">Cost item and unit</th><th scope="col">Quoted</th><th scope="col">Actual</th><th scope="col">Difference</th>
       </tr></thead><tbody id="quote-usage-lines"></tbody></table></div>
+      <div class="book-fields">
+        <label>Actual seller shipping ($)<input type="number" min="0" step="0.01" id="actual-shipping"></label>
+        <label>Actual selling fees ($)<input type="number" min="0" step="0.01" id="actual-fees"></label>
+      </div>
+      <p class="hint">Optional totals for this job only. Blank fields use quoted shipping and estimated fees, or recorded processing fees on fully paid orders. These values do not create bookkeeping entries.</p>
       <label class="check-label" id="job-stock-option"><input type="checkbox" name="deduct-stock">Deduct linked materials from stock</label>
       <p id="job-stock-note" class="hint" hidden></p><div id="job-stock-preview" aria-live="polite"></div>
       <dl id="job-actual-totals" class="profit"></dl>

@@ -121,3 +121,9 @@ export function triage(today,stage,schedule,plan,blockers=[]) {
         name+" expected "+date+" after start "+plan.start:name+" expected "+date+" · verify readiness") : []
   };
 }
+
+export function dueWork(stage,schedule,plan,today){
+  const start=stage==="accepted"&&!schedule.started&&plan.start&&plan.start<=today?plan.start:"";
+  const shipments=plan.shipments.filter(s=>s.due && s.due<=today && !["delivered","shipped"].includes(s.status));
+  return {start,shipments};
+}

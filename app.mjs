@@ -1,11 +1,11 @@
 import {monthly} from "./forecast.mjs";
-import {needsReview, confirmPurchase, attach, bundle, restoreDocuments, restoreSummary, verifyDocuments, documentBytes, paymentRows, balanceAfter, mergeOrder, orderId, cash, validateEntry} from "./books.mjs";
-import { triage, planSchedule, weeklyLoad, shiftDay, weekday } from "./calendar.mjs";
+import {monthToDate, contributesTo, cashBreakdown, paymentPriority, needsReview, confirmPurchase, attach, bundle, restoreDocuments, restoreSummary, verifyDocuments, documentBytes, paymentRows, balanceAfter, mergeOrder, orderId, cash, validateEntry} from "./books.mjs";
+import { dueWork, triage, planSchedule, weeklyLoad, shiftDay, weekday } from "./calendar.mjs";
 import { createWorkspaceStore, emptyWorkspace, previewWorkspaceMerge, reviewWorkspaceChanges, validateWorkspace, WorkspaceConflict, workspaceKey } from "./workspace-store.mjs";
-import { advanceQuoteWorkflow, applyActualsToRecipe, calculateActualJob, calculateCutArea, calculateQuote, machineRate, quoteWorkflowStage, solvePrice } from "./quote.mjs";
+import { jobEconomics, summarizeJobs, rankProducts, repeatPrice, advanceQuoteWorkflow, applyActualsToRecipe, calculateActualJob, calculateCutArea, calculateQuote, machineRate, quoteWorkflowStage, solvePrice } from "./quote.mjs";
 import { luggageTag } from "./examples/luggage-tag-data.mjs";
 import { applyImportedMaterial, importDocumentKey, matchesImport, materialSources, readMaterialImport } from "./material-import.mjs";
-import { applyQuoteUsage, canonicalStockUnit, convertMaterialUnit, convertStockQuantity, belowStockThreshold, matchesMaterialSearch, quoteMaterialNeeds, receiptKey, recordStock } from "./inventory.mjs";
+import { restockPlan, openPurchase, receivePurchase, remainingOrderQuantity, validatePurchaseOrders, applyQuoteUsage, canonicalStockUnit, convertMaterialUnit, convertStockQuantity, reservationIndex, stockPosition, reservesStock, matchesMaterialSearch, quoteMaterialNeeds, receiptKey, recordStock } from "./inventory.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("quote-form");
@@ -55,6 +55,20 @@ const store = createWorkspaceStore({
 });
 let workspaceSnapshot = { raw: null, data: emptyWorkspace() };
 let workspace = workspaceSnapshot.data;
+const reservationCache = new WeakMap();
+function reservations(data = workspace) {
+  if (!reservationCache.has(data)) reservationCache.set(data, reservationIndex(data.quotes, data.materials));
+  return reservationCache.get(data);
+}
+
+function availableLabel(item, position = stockPosition(item, reservations())) {
+  if (position.unknown) return "Check reservation units";
+  return quantityRange(position.available, position.availableUpper, item.stockPlus && position.availableUpper) + " " + canonicalStockUnit(item.unit);
+}
+
+function jobNeeds(item, lines = calculateQuote(item.input).lines) {
+  return quoteMaterialNeeds(lines, workspace.materials, reservations(), item.id);
+}
 let pendingWorkspaceWrites = 0;
 try {
   workspaceSnapshot = store.read();
@@ -82,6 +96,10 @@ async function persist(next, message) {
       const latest = store.read();
       const review = reviewWorkspaceChanges(expected.data, next, latest.data);
       if (!await confirmWorkspaceReapply(review)) throw error;
+      for (const change of review.changes) {
+        if(change.key==="materials" && !change.edited && reservations(latest.data).has(change.id))
+          throw Error("Another tab reserved this material. Review the job before deleting it.");
+      }
       workspaceSnapshot = await store.save(latest, review.next);
     }
     workspace = workspaceSnapshot.data;
@@ -213,7 +231,7 @@ window.addEventListener("storage", event => {
     if (incoming.raw === workspaceSnapshot.raw) return;
     const canRefresh = !pendingWorkspaceWrites && !openQuote && !openPlan && !materialImports.length &&
       !document.querySelector("dialog[open]") && byId("material-form").hidden && byId("customer-form").hidden &&
-      (!byId("saved-view").hidden || !byId("library-view").hidden || !byId("books-view").hidden) && JSON.stringify(readQuote()) === savedEditorState;
+      (!byId("dashboard-view").hidden || !byId("saved-view").hidden || !byId("library-view").hidden || !byId("books-view").hidden) && JSON.stringify(readQuote()) === savedEditorState;
     if (canRefresh) {
       workspaceSnapshot = incoming;
       workspace = incoming.data;
@@ -229,6 +247,8 @@ window.addEventListener("storage", event => {
 });
 
 function showView(id) {
+  if(id==="dashboard-view") renderDashboard();
+  if(id==="saved-view") renderSavedQuotes();
   if (id === "books-view") renderBooks();
   if (id === "plan-view" && !byId("calendar-panel").hidden) renderCalendar();
   if (id !== "customer-view") document.title = "Quote calculator | Dacha Craft";
@@ -424,7 +444,7 @@ function update() {
     const input = readQuote(rows);
     const quote = calculateEditorQuote(input);
     renderQuoteDepositSummary(input, quote);
-    renderQuoteStock(quoteMaterialNeeds(quote.lines, workspace.materials));
+    renderQuoteStock(quoteMaterialNeeds(quote.lines, workspace.materials, reservations()));
     byId("shipping-destination-summary").textContent = input.shippingDestinations ?
       input.shippingDestinations.length + " destinations · " + input.quantity + " items · " + formatMoney(input.shippingChargeCents) + " shipping charged" : "";
     const hasBasis = quote.productionCents > 0;
@@ -481,8 +501,9 @@ function update() {
 function materialNeedDetail(need) {
   if (!need.item) return "Material is no longer in the library";
   if (!need.matchingUnit) return `Library uses ${need.item.unit}. Check the unit before recording usage`;
+  if (need.position.unknown) return "A reservation uses incompatible units. Check the library.";
   const labels = { enough: "Enough stock", possible: "Possible shortage", short: "Shortage" };
-  return `${quantityRange(need.item.stock, need.item.stockUpper, need.item.stockPlus)} ${need.unit} on hand · ${labels[need.availability]}`;
+  return [availableLabel(need.item,need.position)+" available", need.position.holds.length && need.position.reserved+" "+need.unit+" reserved for other jobs", labels[need.availability]].filter(Boolean).join(" · ");
 }
 
 function renderQuoteStock(needs) {
@@ -955,7 +976,7 @@ function renderQuoteMaterialPicker() {
     const options = element("optgroup");
     options.label = group.label;
     for(const item of group.items){
-      const label=[materialOptionLabel(item),item.cut,quantityRange(item.stock,item.stockUpper,item.stockPlus)+" on hand",unitPrice(item)].filter(Boolean).join(" · ");
+      const label=[materialOptionLabel(item),item.cut,availableLabel(item)+" available",unitPrice(item)].filter(Boolean).join(" · ");
       if(!query||label.toLowerCase().includes(query)||matchesMaterialSearch(item,group.label,materialSources(item),query.split(/\s+/)))
         options.append(new Option(label,item.id));
     }
@@ -968,6 +989,8 @@ function renderQuoteMaterialPicker() {
 byId("quote-material-search").addEventListener("input", renderQuoteMaterialPicker);
 
 function renderWorkspace() {
+  renderPurchasing();
+  if(!byId("dashboard-view").hidden) renderDashboard();
   if (!byId("books-view").hidden) renderBooks();
   if (!byId("calendar-panel").hidden) renderCalendar();
   const groups = materialGroups();
@@ -983,6 +1006,7 @@ function renderWorkspace() {
     const controls = [
       action("Edit material", () => editMaterial(item)),
       action("Duplicate material", () => duplicateMaterial(item)),
+      action("Order material", () => startPurchase(item)),
       action("Delete material", () => requestMaterialDeletion(item)),
     ];
     if (item.link) {
@@ -1002,14 +1026,38 @@ function renderWorkspace() {
     const identity = row.querySelector(".record-identity > div");
     const unit = canonicalStockUnit(item.unit);
     identity.querySelector("p").textContent = [item.weight && item.weight + " oz", item.cut].filter(Boolean).join(" · ");
-    identity.append(element("p", "On hand: " + quantityRange(item.stock, item.stockUpper, item.stockPlus) + " " + unit),
+    const {position,incoming} = restockPlan(item,reservations(),workspace.purchaseOrders);
+    const figures = element("dl", null, "inventory-figures");
+    for (const [label,value] of [
+      ["On hand",quantityRange(item.stock,item.stockUpper,item.stockPlus)+" "+unit],
+      ["Reserved",position.unknown?"Check units":position.reserved+" "+unit],
+      ["Incoming",incoming+" "+unit],
+      ["Available",availableLabel(item,position)]
+    ]) {
+      const field=element("div");
+      field.append(element("dt",label),element("dd",value));
+      figures.append(field);
+    }
+    identity.append(figures,
       element("p", "Quote rate · " + unitPrice(item) + " · priced using " + item.purchase + " " + unit +
         (item.purchaseUpper ? " · purchased " + quantityRange(item.purchase, item.purchaseUpper, item.purchasePlus) + " " + unit : "")));
     const content = row.querySelector(".record-identity > div");
-    if (belowStockThreshold(item)) {
-      const message = Number(item.stockUpper ?? item.stock) === 0
-        ? "Out of stock"
-        : item.lowStock == null ? "Low stock · lower estimate is zero" : `Low stock · threshold ${item.lowStock} ${item.unit}`;
+    if (position.holds.length) {
+      const details=element("details",null,"material-source-details reservation-list");
+      details.append(element("summary","Reserved for "+position.holds.length+" "+(position.holds.length===1?"job":"jobs")));
+      for (const {job,amount,unit:heldUnit} of position.holds) {
+        const label=[job.input.product,job.input.customer?.name,job.input.customer?.reference,amount+" "+heldUnit,
+          job.pendingStock?"Awaiting actuals":"Accepted"].filter(Boolean).join(" · ");
+        details.append(action(label,()=>goToScheduledJob(job)));
+      }
+      content.append(details);
+    }
+    if (position.low) {
+      const message = position.unknown ? "Check incompatible reservation units"
+        : position.shortage!=="0" ? "Reservations exceed confirmed stock by "+position.shortage+" "+unit
+        : Number(item.stockUpper ?? item.stock) === 0 ? "Out of stock"
+        : position.holds.length && position.available==="0" ? "All confirmed stock reserved"
+        : "Low available stock · threshold "+(item.lowStock||"0")+" "+unit;
       content.append(element("p", message, "stock-low"));
     }
     if (item.movements?.length) {
@@ -1035,8 +1083,11 @@ function renderWorkspace() {
   const query = byId("material-search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const filter = byId("material-stock-filter").value;
   const visible = groups.map(({ label, items }) => ({ label, items: items.filter(item => {
-    if (filter === "low" && !belowStockThreshold(item)) return false;
-    if (filter === "available" && Number(item.stockUpper ?? item.stock) <= 0) return false;
+    const position=stockPosition(item,reservations());
+    if (filter === "low" && !position.low) return false;
+    if (filter === "reserved" && !position.holds.length) return false;
+    if (filter === "short" && !position.unknown && position.shortage==="0") return false;
+    if (filter === "available" && (position.unknown || position.available==="0")) return false;
     return matchesMaterialSearch(item, label, materialSources(item), query);
   }) })).filter(group => group.items.length);
   byId("materials").replaceChildren(...visible.map(({ label, items }) => {
@@ -1097,10 +1148,11 @@ function openStockDialog(item) {
   stockForm.dataset.eventId=crypto.randomUUID();
   stockForm.reset();
   const orders = new Map();
+  const incoming=workspace.purchaseOrders.filter(o=>openPurchase(o)&&o.lines.some(l=>l.materialId===item.id&&remainingOrderQuantity(l)!=="0"));
   const received = new Set(item.movements?.filter(entry=>!entry.partial).map(entry => entry.orderKey).filter(Boolean));
   for (const source of materialSources(item)) {
     const key = receiptKey(source);
-    if (key && !received.has(key)) orders.set(key, source);
+    if (key && !received.has(key) && !linkedPurchase(source)) orders.set(key, source);
   }
   stockForm.pendingOrders = orders;
   const order = stockField("order");
@@ -1108,7 +1160,7 @@ function openStockDialog(item) {
     new Option([source.vendor, source.order, source.date].filter(Boolean).join(" · "), key)));
   if (orders.size === 1) order.value = orders.keys().next().value;
   byId("stock-material-description").textContent =
-    `${item.name} · ${quantityRange(item.stock, item.stockUpper, item.stockPlus)} ${item.unit} on hand`;
+    `${item.name} · ${quantityRange(item.stock, item.stockUpper, item.stockPlus)} ${item.unit} on hand` + (incoming.length?" · For orders "+incoming.map(o=>o.order).join(", ")+", use Purchase orders → Receive stock to update incoming quantities.":"");
   byId("stock-error").hidden = true;
   updateStockDialog(true);
   byId("stock-dialog").showModal();
@@ -1161,7 +1213,9 @@ function previewStockMovement() {
   if (!item || !stockField("amount").value) return;
   try {
     const next = projectedStockMovement(item);
-    output.textContent = "Resulting stock " + quantityRange(next.stock, next.stockUpper, next.stockPlus) + " " + canonicalStockUnit(item.unit);
+    const position=stockPosition(next,reservations());
+    output.textContent = "Resulting stock " + quantityRange(next.stock, next.stockUpper, next.stockPlus) + " " + canonicalStockUnit(item.unit) +
+      " · available "+availableLabel(next,position)+(position.shortage!=="0"?" · short by "+position.shortage+" for reserved jobs":"");
   } catch (error) {
     output.textContent = error.message;
   }
@@ -1199,6 +1253,7 @@ function duplicateMaterial(item) {
 }
 
 function requestMaterialDeletion(item) {
+  if(reservations().has(item.id)) throw Error("This material is reserved. Open its reservation list and resolve the linked jobs before deleting it.");
   materialPendingDelete = item.id;
   const dialog = byId("delete-material-dialog");
   dialog.returnValue = "cancel";
@@ -1421,6 +1476,7 @@ function matchingMaterials(item) {
 }
 
 function saveCandidate({ skipped, destination, ...item }, matches, materials) {
+  if(linkedPurchase(item.source)) throw Error("This order is tracked under Purchase orders. Receive stock there.");
   const issue = reviewIssue(item);
   if (issue) throw new Error(issue);
   if (matches.length && !destination) throw new Error("Choose whether to update the match or create a separate record.");
@@ -1536,6 +1592,11 @@ byId("material-import-files").addEventListener("change", async event => {
           const purchase=mergeOrder(existing,source,doc,rows.reduce((s,r)=>s+(r.cost||0),0));
           if(existing!==purchase) await persist({...workspace, transactions:[...workspace.transactions.filter(t=>t!==existing),purchase]});
           problems.push(source.vendor+" #"+source.order+" · "+(needsReview(purchase)?"Check purchase in Bookkeeping → Needs review.":"Purchase already recorded."));
+          if(linkedPurchase(source)){
+            problems.push("Matched purchase order. Receive materials under Purchase orders.");
+            repeated+=rows.length;
+            continue;
+          }
           if([...workspace.materials,...materialImports].some(m=>materialSources(m).some(s=>orderId(s)===orderId(source) && s.document!==source.document))){
             repeated+=rows.length;
             continue;
@@ -1825,6 +1886,7 @@ function renderSavedQuotes() {
     const total = orderPaymentTotal(item);
     const balance = paymentBalance(total, quotePayments(item));
     if (stageFilter && stageFilter !== stage || !match.includes(search)) continue;
+    if (["outstanding","overdue"].includes(paymentFilter) && !jobPaymentsDue(item,quoteDate())[paymentFilter]) continue;
     if (paymentFilter === "due" && (!item.final || balance <= 0)) continue;
     if (paymentFilter === "paid" && (!item.final || total <= 0 || balance !== 0)) continue;
     if (actualsFilter === "pending" && (stage !== "completed" || item.actualJob || !item.input.recipe.length)) continue;
@@ -1950,7 +2012,7 @@ function savedQuoteRow(item, stage) {
     if (options.contains(event.target)) closeQuoteMenu(more, true);
   }, { capture: true });
   const row = record(item.input.product, "",
-    [primary, ...actions, more, ...(paymentActions.childElementCount ? [paymentActions] : [])]);
+    [primary, more, ...actions, ...(paymentActions.childElementCount ? [paymentActions] : [])]);
   const identity = row.querySelector(".record-identity > div");
   const title = action(item.input.product, internal);
   title.classList.add("saved-quote-title");
@@ -1959,6 +2021,8 @@ function savedQuoteRow(item, stage) {
   const values = [["Customer", item.input.customer?.name || "—"], ["Quote date", date],
     [item.additionalShippingCents ? "Order total with added shipping" : "Quote total", formatMoney(orderTotal)]];
   if (item.final) values.push(["Balance due", formatMoney(balance)]);
+  const late=jobPaymentsDue(item,quoteDate()).overdue;
+  if(late) values.push(["Overdue", formatMoney(late)]);
   for (const [label, value] of values) {
     const fact = element("div");
     fact.append(element("dt", label), element("dd", value));
@@ -1967,7 +2031,7 @@ function savedQuoteRow(item, stage) {
   const statuses = [quoteStageLabels[stage], item.input.customer?.reference,
     item.final && balance > 0 ? (balance < orderTotal ? "Partially paid" : payments.length ? "Refunded" : "Unpaid") : item.final && orderTotal > 0 ? "Paid in full" : "",
     item.actualJob ? "Actuals recorded" : stage === "completed" && hasCosts ? "Actuals pending" : "",
-    item.stockRecordedAt ? "Stock usage recorded" : ""].filter(Boolean);
+    reservationStatus(item), item.stockRecordedAt ? "Stock usage recorded" : ""].filter(Boolean);
   identity.replaceChildren(title, facts, ...(statuses.length ? [element("p", statuses.join(" · "))] : []));
   if (lastPaymentConfirmation?.id === item.id) {
     identity.append(element("p", lastPaymentConfirmation.message, "payment-confirmation"));
@@ -2005,7 +2069,7 @@ function requestQuoteDeletion(item) {
   const label = [item.input.product, item.input.customer?.reference,
     formatMoney(quote.customerTotalCents), new Date(item.savedAt).toLocaleDateString()].filter(Boolean).join(" · ");
   byId("delete-quote-description").textContent =
-    `Permanently delete ${label} from Quotes and jobs? This cannot be undone. Existing stock movements are retained.`;
+    `Permanently delete ${label} from Quotes and jobs? This cannot be undone. Existing stock movements are retained.${reservesStock(item)?" Any material reservations will be released.":""}`;
   dialog.showModal();
 }
 
@@ -2152,17 +2216,27 @@ byId("delete-quote-dialog").addEventListener("close", safely(async event => {
   byId("saved-quotes-heading").focus();
 }));
 
+function reservationStatus(item) {
+  if(!reservesStock(item)) return "";
+  const needs=jobNeeds(item);
+  if(!needs.length) return "";
+  const issues=needs.filter(n=>n.availability!=="enough").length;
+  return (item.pendingStock?"Materials held until actuals":"Materials reserved")+
+    (issues?" · "+issues+" to check":"");
+}
+
 async function moveSavedQuote(id, next) {
   const item = workspace.quotes.find(quote => quote.id === id);
   if (!item) throw new Error("This quote is no longer in Quotes and jobs.");
   const updated = advanceQuoteWorkflow(item, next);
+  if(next==="completed" && jobNeeds(item).length) updated.pendingStock=true;
   await persist({ ...workspace, quotes: workspace.quotes.map(quote => quote.id === id ? updated : quote) },
-    next === "sent" ? "Quote marked sent." : next === "accepted" ? "Quote marked accepted." : "Job marked completed.");
+    [next === "sent" ? "Quote marked sent." : next === "accepted" ? "Quote marked accepted." : "Job marked completed.",reservationStatus(updated)].filter(Boolean).join(" "));
   byId("saved-quotes").querySelector(`[data-quote-id="${CSS.escape(id)}"] .quote-primary`)?.focus();
 }
 
 function checkSavedQuoteMaterials(item, quote) {
-  const needs = quoteMaterialNeeds(quote.lines, workspace.materials);
+  const needs = jobNeeds(item,quote.lines);
   byId("quote-materials-product").textContent = item.input.product;
   byId("quote-materials-list").replaceChildren(...(needs.length
     ? needs.map(materialNeedRow)
@@ -2215,7 +2289,7 @@ function openQuoteUsage(item, correcting = false) {
   quoteUsageId = item.id;
   const quote = calculateQuote(item.input);
   const recorded = Boolean(item.actualJob) && !correcting;
-  const needs = quoteMaterialNeeds(quote.lines, workspace.materials);
+  const needs = jobNeeds(item,quote.lines);
   const tracked = quote.lines.some(line => line.material?.id);
   const lines = byId("quote-usage-lines");
   lines.replaceChildren(...quote.lines.map(line => {
@@ -2240,6 +2314,13 @@ function openQuoteUsage(item, correcting = false) {
     row.append(heading, element("td", displayActualQuantity(line.totalUsage)), cell, element("td", "", "actual-difference"));
     return row;
   }));
+  for(const [id,key] of [["actual-shipping","shippingCents"],["actual-fees","feeCents"]]){
+    const field=byId(id);
+    field.readOnly=recorded;
+    const value=item.actualJob?.[key];
+    field.value=value==null?"":(value/100).toFixed(2);
+    field.placeholder="Automatic";
+  }
   const stock = quoteUsageForm.elements.namedItem("deduct-stock");
   stock.checked = !recorded && tracked && !item.stockRecordedAt;
   byId("job-stock-option").hidden = recorded || !tracked || Boolean(item.stockRecordedAt);
@@ -2272,6 +2353,11 @@ function jobActualAmounts() {
     [input.dataset.lineId, normalizeDecimal(input.value)]));
 }
 
+function actualSellingCosts() {
+  const read=id=>byId(id).value===""?null:hundredths(byId(id));
+  return {shippingCents:read("actual-shipping"), feeCents:read("actual-fees")};
+}
+
 function updateJobActuals() {
   const item = workspace.quotes.find(quote => quote.id === quoteUsageId);
   const totals = byId("job-actual-totals");
@@ -2280,7 +2366,8 @@ function updateJobActuals() {
   stockPreview.replaceChildren();
   for (const cell of quoteUsageForm.querySelectorAll(".actual-difference")) cell.textContent = "—";
   try {
-    const { estimated, actual, costDifferenceCents } = calculateActualJob(item.input, jobActualAmounts());
+    const result=jobEconomics(item,{amounts:jobActualAmounts(),...actualSellingCosts()});
+    const {estimated,actual}=result;
     const fields = quoteUsageForm.querySelectorAll("[data-line-id]");
     estimated.lines.forEach((line, index) => {
       const field = fields[index];
@@ -2288,7 +2375,18 @@ function updateJobActuals() {
         displayActualQuantity(field.valueAsNumber - Number(line.totalUsage));
     });
     const values = [["Quoted production cost", estimated.productionCents], ["Actual production cost", actual.productionCents],
-      ["Cost difference", costDifferenceCents], ["Quoted profit", estimated.profitCents], ["Profit using actual costs", actual.profitCents]];
+      ["Production cost difference",actual.productionCents-estimated.productionCents],
+      ["Order value less sales tax",result.revenue],
+      ["Seller shipping · "+result.shippingSource,result.shipping],["Fees · "+result.feeSource,result.fees],
+      ["Quoted profit",estimated.profitCents],["Profit using actual costs",result.profit],
+      ["Profit difference",result.profitDelta]];
+    if(result.hourly!=null) values.push(["Owner earnings per hour",result.hourly]);
+    if (reservesStock(item)) {
+      const deduct=quoteUsageForm.elements.namedItem("deduct-stock").checked;
+      stockPreview.append(element("p",deduct?
+        "Saving releases this job’s reservation and deducts only the actual quantities.":
+        "Saving releases this job’s reservation without changing stock on hand.",deduct?"hint":"loss"));
+    }
     if (!item.stockRecordedAt && quoteUsageForm.elements.namedItem("deduct-stock").checked) {
       const uses = actualStockUses(actual);
       if (uses.length) {
@@ -2297,8 +2395,11 @@ function updateJobActuals() {
           const list = element("ul");
           list.append(...uses.map(use => {
             const next = projected.find(material => material.id === use.id);
+            const position=stockPosition(next,reservations(),item.id);
+            const short=position.shortage!=="0";
             return element("li", next.name + " · deduct " + displayActualQuantity(use.amount) + " " + canonicalStockUnit(use.unit) +
-              " · remaining " + quantityRange(next.stock, next.stockUpper, next.stockPlus));
+              " · remaining " + quantityRange(next.stock, next.stockUpper, next.stockPlus) +
+              " · available "+availableLabel(next,position)+(short?" · short by "+position.shortage+" for other jobs":""),short?"loss":"");
           }));
           stockPreview.append(element("p", "Projected stock after saving", "hint"), list);
         } catch (error) { stockPreview.append(element("p", error.message, "loss")); }
@@ -2309,7 +2410,8 @@ function updateJobActuals() {
       row.append(element("dt", label), element("dd", formatMoney(cents)));
       return row;
     }));
-  } catch {
+  } catch(issue) {
+    stockPreview.append(element("p",issue.message,"loss"));
     totals.replaceChildren();
   }
 }
@@ -2319,9 +2421,10 @@ function displayActualQuantity(value) {
 }
 
 function actualStockUses(actual) {
-  return quoteMaterialNeeds(actual.lines, workspace.materials).map(need => ({
-    id: need.id, unit: need.unit, amount: need.movementQuantity,
-  })).filter(use => Number(use.amount) > 0);
+  return quoteMaterialNeeds(actual.lines, workspace.materials).map(need => {
+    if (need.movementQuantity==="0") throw Error(need.label+" usage is too small to deduct. Use a smaller inventory unit.");
+    return {id:need.id,unit:need.unit,amount:need.movementQuantity};
+  });
 }
 
 byId("edit-job-actuals").addEventListener("click", () => {
@@ -2343,9 +2446,11 @@ quoteUsageForm.addEventListener("submit", async event => {
     const now = new Date().toISOString();
     const deduct = !item.stockRecordedAt && quoteUsageForm.elements.namedItem("deduct-stock").checked;
     const uses = deduct ? actualStockUses(actual) : [];
+    if(deduct && uses.some(use=>!workspace.materials.some(m=>m.id===use.id && canonicalStockUnit(m.unit)===canonicalStockUnit(use.unit))))
+      throw Error("A linked material is missing or its unit is incompatible. Review the library before deducting stock.");
     const note = `${item.input.product}${item.input.customer?.reference ? " · " + item.input.customer.reference : ""}`;
     const materials = uses.length ? applyQuoteUsage(workspace.materials, uses, note, now) : workspace.materials;
-    const updated = { ...item, actualJob: { recordedAt: item.actualJob?.recordedAt ?? now, amounts },
+    const updated = { ...item, pendingStock:false, actualJob: { recordedAt: item.actualJob?.recordedAt ?? now, amounts, ...actualSellingCosts() },
       ...(uses.length ? { stockRecordedAt: now } : {}) };
     const quotes = workspace.quotes.map(quote => quote.id === item.id ? updated : quote);
     await persist({ ...workspace, materials, quotes }, `Job actuals saved for ${item.input.product}.`);
@@ -3222,6 +3327,7 @@ function validateWorkspaceRecords(data) {
     checkEntry(entry);
   }
   data.materials.forEach(validateMaterial);
+  validatePurchaseOrders(data.purchaseOrders,data.materials);
   data.customers.forEach(validateCustomerRecord);
   const validateQuoteRecord = item => {
     if (typeof item?.product !== "string" || typeof item.channel !== "string" ||
@@ -3244,7 +3350,7 @@ function validateWorkspaceRecords(data) {
     if (item.schedule) planSchedule(item.schedule);
     validateQuotePhoto(item.paymentRequestPhoto);
     if (item.additionalShippingCents != null) orderPaymentTotal(item);
-    if (item.actualJob) calculateActualJob(item.input, item.actualJob.amounts);
+    if (item.actualJob) jobEconomics(item);
     paymentRows(item).forEach(checkEntry);
     if (item.payment || item.payments) validateQuotePayments(item.input, quotePayments(item), item.additionalShippingCents);
   });
@@ -3575,14 +3681,14 @@ byId("import-backup").addEventListener("change", async event => {
     const counts = element("ul");
     const choices = element("div");
     const replacements = [];
-    const labels = { transactions:"Transactions", materials: "Materials", quotes: "Quotes and jobs", plans: "Monthly plans", products: "Recipes", customers: "Customers" };
+    const labels = { purchaseOrders:"Purchase orders",transactions:"Transactions", materials: "Materials", quotes: "Quotes and jobs", plans: "Monthly plans", products: "Recipes", customers: "Customers" };
     let additions = 0;
     for (const [key, label] of Object.entries(labels)) {
       const info = merge.counts[key];
       additions += info.additions;
       counts.append(element("li", label + " · add " + info.additions + " · skip identical " + info.skipped +
         " · keep current on conflict " + info.conflicts.length));
-      if (["materials","quotes","transactions"].includes(key)) continue;
+      if (["materials","quotes","transactions","purchaseOrders"].includes(key)) continue;
       for (const id of info.conflicts) {
         const original = current[key].find(item => item.id === id);
         const record = incoming[key].find(item => item.id === id);
@@ -3688,8 +3794,6 @@ byId("plan-csv").addEventListener("click", safely(() => {
     ...result.productionDetail,
   ]));
 }));
-renderWorkspace();
-updatePlan();
 let calendarMonth = quoteDate().slice(0, 7) + "-01";
 let scheduledJob = null;
 let originalScheduleForm = "";
@@ -3736,7 +3840,7 @@ function scheduleDefaults(item) {
 function readiness(item, schedule) {
   if (quoteWorkflowStage(item) === "completed") return [];
   const blockers = [];
-  const needs = quoteMaterialNeeds(calculateQuote(item.input).lines, workspace.materials);
+  const needs = jobNeeds(item);
   const shortages = needs.filter(need => need.availability !== "enough");
   if (schedule.materials === "waiting" || (schedule.materials !== "ready" && shortages.length)) {
     const detail = shortages.length ? " (" + shortages.map(need => need.label).join(", ") + ")" : "";
@@ -3846,7 +3950,8 @@ function renderCalendar() {
   const plans = [];
   const jobs = byId("calendar-jobs");
   jobs.replaceChildren();
-  const history=byId("calendar-filter").value==="history";
+  const queue=byId("calendar-filter").value;
+  const history=queue==="history";
   const groups={"Start this week":[],"Ship this week":[],Blocked:[]};
   for (const item of workspace.quotes) {
     const stage = quoteWorkflowStage(item);
@@ -3875,6 +3980,8 @@ function renderCalendar() {
       if (shipment.due && shipment.due < today) notes.push("Ship date passed" + suffix);
     }
     if(history ? stage!=="completed" : !summaryWeek.inQueue) continue;
+    const due=dueWork(stage,schedule,plan,today);
+    if((queue==="start"&&!due.start)||(queue==="ship"&&!due.shipments.length)) continue;
     const dates = plan.shipments.map(row => row.status && row.status !== "pending" ? row.label + " · " + row.status :
       row.due && row.label + (row.ship ? " ships by " : " estimated ship by ") + row.due).filter(Boolean);
     const summary = [quoteStageLabels[stage], item.input.customer?.name, plan.start && "Start by " + plan.start, ...dates].filter(Boolean);
@@ -3886,7 +3993,7 @@ function renderCalendar() {
     if (notes.length) row.querySelector(".record-identity > div").append(element("p", notes.join(" · "), "loss"));
     jobs.append(row);
   }
-  if (!jobs.childElementCount) jobs.append(element("p", history?"No completed jobs.":"No active jobs or pending shipments.", "hint"));
+  if (!jobs.childElementCount) jobs.append(element("p", history?"No completed jobs.":queue==="active"?"No active jobs or pending shipments.":"No jobs due for this selection.", "hint"));
   byId("calendar-triage").replaceChildren(...Object.entries(groups).map(([label,buttons])=>{
     const section=element("section");
     section.append(element("h3",label+" ("+buttons.length+")"),...buttons);
@@ -3997,17 +4104,21 @@ byId("save-capacity").addEventListener("click", safely(async () => {
 }));
 
 // Bookkeeping projects job events directly so they never need a second cash entry.
-function bookEntries() {
-  const filters=Object.fromEntries(new FormData(byId("book-filters")));
+function registerRows() {
   const rows=[...workspace.transactions,...workspace.quotes.flatMap(paymentRows)];
   for(const job of workspace.quotes) {
     if(quoteWorkflowStage(job)==="completed" && !quotePayments(job).length && orderPaymentTotal(job)>0 && !job.unpaidConfirmed)
       rows.push({kind:"Check unpaid job",job:job.id,review:true,files:[],cents:0});
   }
-  return rows.map(row=>{
+  return rows;
+}
+
+function bookEntries() {
+  const filters=Object.fromEntries(new FormData(byId("book-filters")));
+  return registerRows().map(row=>{
     const job=workspace.quotes.find(j=>j.id===row.job);
     return {...row,customer:job?.input.customer?.name||"",product:job?.input.product||"",event:row.paid||row.date||""};
-  }).filter(row=>(!filters.from||!row.event||row.event>=filters.from)&&(!filters.through||row.event<=filters.through)&&
+  }).filter(row=>contributesTo(row,filters.metric)&&(!filters.from||!row.event||row.event>=filters.from)&&(!filters.through||row.event<=filters.through)&&
     ["category","vendor","customer","product"].every(k=>(row[k]||"").toLowerCase().includes(filters[k].trim().toLowerCase())) &&
     (filters.view!=="Needs review"||needsReview(row))).sort((a,b)=>b.event.localeCompare(a.event));
 }
@@ -4018,7 +4129,8 @@ function renderBooks() {
   byId("statement").hidden=!month;
   const sum=fn=>rows.reduce((s,r)=>s+fn(r),0);
   const total=sum(cash);
-  const metrics={
+  const metric=byId("book-filters").elements.metric.value;
+  const metrics=metric?{[({revenue:"Revenue after refunds",expenses:"Expenses after supplier refunds",net:"Net cash"})[metric]]:sum(r=>cashBreakdown(r)[metric])}:{
     "Sales before tax":sum(r=>cash(r)&&r.kind==="Payment"?r.cents-(r.tax||0):0),
     "Sales tax":sum(r=>cash(r)&&r.kind==="Payment"?r.tax||0:0),
     "Customer refunds":sum(r=>r.kind==="Customer refund"&&!r.review?r.cents:0),
@@ -4053,7 +4165,7 @@ function renderBooks() {
     for(const q of workspace.quotes.filter(q=>q.actualJob&&q.input.recipe.some(line=>stock.some(m=>m.id===line.material?.id))))
       buttons.push(action("Actuals · "+q.input.product,()=>openQuoteUsage(q)));
     list.append(record([row.kind, row.id?formatMoney(row.cents):formatMoney(orderPaymentTotal(job))+" due",row.vendor,row.order,row.customer,row.product].filter(Boolean).join(" · "),
-      [row.event,row.category,row.account,review?"Needs review":!row.paid?"Unpaid":row.matched?"Matched":"Unmatched",
+      [metric&&"Included "+formatMoney(cashBreakdown(row)[metric]),row.event,row.category,row.account,review?"Needs review":!row.paid?"Unpaid":row.matched?"Matched":"Unmatched",
         reason,review&&evidence,row.pendingEvidence?"Previous confirmation still applies":"",month&&!row.files.length?"Missing evidence":"",row.fee?"Fee "+formatMoney(row.fee):""].filter(Boolean).join(" · "),buttons));
   }
   if(!rows.length) list.append(element("p","No entries in this view."));
@@ -4150,7 +4262,8 @@ function editBook(row={}) {
       }
       await persist(next,"Transaction saved.");
       dialog.close();
-      byId("book-feedback").textContent=kind+" saved · "+formatMoney(amount("cents"));
+      const feedback=byId("dashboard-view").hidden?"book-feedback":"dashboard-feedback";
+      byId(feedback).textContent=kind+" saved · "+formatMoney(amount("cents"));
     }catch(err){byId("book-error").textContent=err.message}
     finally{submit.disabled=false}
   };
@@ -4159,12 +4272,18 @@ function editBook(row={}) {
 byId("book-review-count").onclick=()=>{
   const view=byId("book-filters").elements.view;
   view.value=view.value==="Needs review"?"Register":"Needs review";
+  byId("book-filters").elements.metric.value="";
   renderBooks();
   byId("book-rows").querySelector("button")?.focus();
 };
 byId("book-add").onclick=()=>editBook();
 byId("book-cancel").onclick=()=>byId("book-dialog").close();
-byId("book-filters").oninput=renderBooks;
+byId("book-filters").oninput=event=>{
+  const fields=event.currentTarget.elements;
+  if(event.target===fields.view) fields.metric.value="";
+  if(event.target===fields.metric) fields.view.value="Register";
+  renderBooks();
+};
 byId("book-filters").onsubmit=e=>e.preventDefault();
 byId("book-filters").onreset=()=>queueMicrotask(renderBooks);
 byId("statement-net").oninput=renderBooks;
@@ -4217,3 +4336,583 @@ function addSellingCost(cost={}){
   byId("plan-costs").append(row);
 }
 byId("add-selling").onclick=()=>{addSellingCost();updatePlan();byId("plan-costs").lastElementChild.querySelector("input").focus()};
+
+// Dashboard figures and their destination filters use the same eligibility rules.
+function jobPaymentsDue(item,today){
+  const stage=quoteWorkflowStage(item);
+  if(!["accepted","completed"].includes(stage)) return {outstanding:false,overdue:0,balance:0};
+  const total=orderPaymentTotal(item);
+  const balance=paymentBalance(total,quotePayments(item));
+  const upfront=item.input.depositTerms?
+    depositSplit(calculateQuote(item.input).customerTotalCents,item.input.depositTerms).upfront:0;
+  const localDay=value=>value && Number.isFinite(Date.parse(value))?quoteDate(new Date(value)):"";
+  return {balance,...paymentPriority(stage,balance,upfront-(total-balance),
+    localDay(item.acceptedAt),localDay(item.completedAt||item.stockRecordedAt),today)};
+}
+
+function dashboardRegister(metric,today){
+  const fields=byId("book-filters").elements;
+  for(const name of ["category","customer","vendor","product"]) fields.namedItem(name).value="";
+  fields.view.value=metric?"Register":"Needs review";
+  fields.metric.value=metric;
+  fields.from.value=metric?today.slice(0,7)+"-01":"";
+  fields.through.value=metric?today:"";
+  showView("books-view");
+  fields.view.focus();
+}
+
+function dashboardJobs(filter){
+  for(const id of ["saved-quote-stage","saved-quote-actuals","saved-quote-search"]) byId(id).value="";
+  byId("saved-quote-payment").value=filter;
+  showView("saved-view");
+  byId("saved-quote-payment").focus();
+}
+
+function dashboardSchedule(filter){
+  byId("calendar-filter").value=filter;
+  selectCalendar(true);
+  showView("plan-view");
+  byId("calendar-filter").focus();
+  byId("calendar-filter").scrollIntoView({block:"center"});
+}
+
+function renderDashboard(){
+  renderInsights();
+  const now=new Date(), today=quoteDate(now);
+  const date=byId("dashboard-date");
+  date.dateTime=today;
+  date.textContent=now.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"});
+  const entries=registerRows();
+  const totals=monthToDate(entries,today);
+  let outstanding=0, lateAmount=0;
+  const starts=[],ships=[],late=[];
+  for(const item of workspace.quotes){
+    const stage=quoteWorkflowStage(item);
+    if(!["accepted","completed"].includes(stage)) continue;
+    const due=jobPaymentsDue(item,today);
+    if(due.outstanding) outstanding+=due.balance;
+    if(due.overdue){
+      lateAmount+=due.overdue;
+      late.push(item);
+    }
+    if(!item.schedule) continue;
+    const work=dueWork(stage,item.schedule,planSchedule(item.schedule),today);
+    if(work.start) starts.push(item);
+    if(work.shipments.length) ships.push(item);
+  }
+  const money=byId("dashboard-money");
+  money.replaceChildren();
+  for(const [key,label,value,note] of [
+    ["revenue","Revenue",totals.revenue,"After customer refunds"],
+    ["expenses","Expenses",totals.expenses,"Including processing fees"],
+    ["net","Net cash flow",totals.net,"Money in less money out"],
+    ["outstanding","Outstanding balances",outstanding,"All open balances"]
+  ]){
+    const button=action("",()=>key==="outstanding"?dashboardJobs(key):dashboardRegister(key,today));
+    button.dataset.metric=key;
+    button.append(element("span",label),element("strong",formatMoney(value)),element("small",note));
+    money.append(button);
+  }
+  const low=workspace.materials.filter(item=>stockPosition(item,reservations()).low);
+  const reviews=entries.filter(needsReview);
+  const tasks=byId("dashboard-tasks");
+  tasks.replaceChildren();
+  for(const [label,items,detail,run] of [
+    ["Orders to start",starts,starts[0]?.input.product,()=>dashboardSchedule("start")],
+    ["Orders to ship",ships,ships[0]?.input.product,()=>dashboardSchedule("ship")],
+    ["Overdue payments",late,formatMoney(lateAmount)+" overdue",()=>dashboardJobs("overdue")],
+    ["Low stock",low,low[0]?.name,()=>{
+      byId("material-search").value="";
+      byId("material-stock-filter").value="low";
+      showView("library-view");
+      renderWorkspace();
+      byId("material-stock-filter").focus();
+    }],
+    ["Bookkeeping review",reviews,reviews[0]?.vendor||reviews[0]?.kind,()=>dashboardRegister("",today)],
+    ["Restocking",restockItems(), "Review purchase suggestions",openPurchasing]
+  ]){
+    const button=action("",run);
+    const count=element("span",items.length,"task-count");
+    const hint=items.length?detail:"All clear";
+    button.append(count,element("span",label),element("small",hint));
+    if(items.length) button.classList.add("has-work");
+    tasks.append(button);
+  }
+  byId("dashboard-payment").disabled=!outstanding;
+  byId("dashboard-feedback").textContent=outstanding?"":"Record payment becomes available when an accepted or completed job has a balance.";
+}
+
+byId("dashboard-quote").onclick=()=>{
+  if(!confirmQuoteReplacement()) return;
+  showView("quote-view");
+  newQuote();
+  byId("product").focus();
+};
+byId("dashboard-expense").onclick=()=>editBook();
+byId("dashboard-material").onclick=()=>{
+  showView("library-view");
+  if(materialForm.hidden) byId("open-material-form").click();
+  else materialForm.elements.namedItem("name").focus();
+};
+byId("dashboard-payment").onclick=()=>{
+  dashboardJobs("outstanding");
+  const jobs=workspace.quotes.filter(item=>jobPaymentsDue(item,quoteDate()).outstanding);
+  if(jobs.length===1) requestQuotePayment(jobs[0]);
+  else byId("payment-filter-feedback").textContent="Choose Record payment on the matching order.";
+  byId("payment-filter-feedback").hidden=jobs.length<2;
+};
+
+function refreshDashboardDay(){
+  if(!byId("dashboard-view").hidden && byId("dashboard-date").dateTime!==quoteDate()) renderDashboard();
+}
+document.addEventListener("visibilitychange",refreshDashboardDay);
+setInterval(refreshDashboardDay,60000);
+
+// Purchase orders track commitments. Only a confirmed receipt changes physical stock.
+const purchaseForm=byId("po-form");
+const poFields=purchaseForm.elements;
+const poLines=byId("po-lines");
+const poDialog=byId("po-dialog");
+let editingPurchase=null;
+
+function linkedPurchase(source){
+  if(!source||!orderId(source)) return null;
+  return workspace.purchaseOrders.find(order=>order.status!=="draft" && orderId(order)===orderId(source));
+}
+
+function purchaseTotal(order){
+  return order.lines.reduce((sum,line)=>sum+line.cost,order.shipping);
+}
+
+function supplierFor(item){
+  return workspace.purchaseOrders.find(o=>o.status!=="cancelled" && o.lines.some(l=>l.materialId===item.id))?.vendor ||
+    materialSources(item).filter(s=>s.vendor).at(-1)?.vendor||"";
+}
+
+function restockItems(){
+  return workspace.materials.filter(item=>restockPlan(item,reservations(),workspace.purchaseOrders).packs>0);
+}
+
+function openPurchasing(){
+  showView("library-view");
+  const panel=byId("purchasing");
+  panel.open=true;
+  panel.querySelector("summary").focus();
+  panel.scrollIntoView({block:"start"});
+}
+
+function renderPurchasing(){
+  const list=byId("restock-list");
+  const orders=workspace.purchaseOrders;
+  const suggestions=restockItems();
+  const incoming=orders.filter(openPurchase);
+  byId("po-count").textContent=" · "+suggestions.length+" to restock · "+incoming.length+" incoming";
+  list.replaceChildren();
+  const grouped=new Map();
+  for(const item of suggestions){
+    const vendor=supplierFor(item);
+    if(!vendor || restockPlan(item,reservations(),orders).drafts.length) continue;
+    if(!grouped.has(vendor)) grouped.set(vendor,[]);
+    grouped.get(vendor).push(item);
+  }
+  for(const [vendor,items] of grouped){
+    if(items.length<2) continue;
+    const estimate=items.reduce((sum,item)=>sum+restockPlan(item,reservations(),orders).cost,0);
+    list.append(record(vendor+" · "+items.length+" materials",formatMoney(estimate)+" before shipping and tax",[
+      action("Review together",()=>{editPurchase();for(const item of items) addPurchaseLine(item)})
+    ]));
+  }
+  for(const item of suggestions){
+    const plan=restockPlan(item,reservations(),orders);
+    const detail=[supplierFor(item),plan.position.reserved+" reserved",item.stock+" on hand",
+      plan.incoming+" incoming","threshold "+(item.lowStock||"0"),plan.packs+" × "+item.purchase+" "+item.unit,
+      formatMoney(plan.cost)+" estimated"].filter(Boolean).join(" · ");
+    const buttons=[action(plan.drafts.length?"Open draft":"Create order",()=>startPurchase(item))];
+    if(item.link){
+      const link=element("a","Supplier");
+      link.href=item.link;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      buttons.push(link);
+    }
+    const draft=orders.find(o=>o.status==="draft"&&supplierFor(item)&&o.vendor===supplierFor(item));
+    if(draft&&!plan.drafts.length) buttons.unshift(action("Add to "+draft.order,()=>{
+      editPurchase(draft);
+      addPurchaseLine(item);
+    }));
+    list.append(record(item.name+" · order "+plan.amount+" "+item.unit,detail,buttons));
+  }
+  if(!suggestions.length) list.append(element("p","No additional purchases suggested.","hint"));
+  if(workspace.materials.some(m=>stockPosition(m,reservations()).unknown))
+    list.append(element("p","Resolve incompatible reservation units in the library before ordering those materials.","loss"));
+  const filter=byId("po-filter").value;
+  const target=byId("po-list");
+  target.replaceChildren();
+  for(const order of orders){
+    const active=openPurchase(order)||order.status==="draft";
+    if(filter!=="all" && (filter==="open")!==active) continue;
+    const buttons=[];
+    if(order.status==="draft") buttons.push(action("Edit draft",()=>editPurchase(order)));
+    if(openPurchase(order)) buttons.push(action("Receive stock",()=>editPurchase(order,true)));
+    buttons.push(action("Export CSV",()=>exportPurchase(order)));
+    const transaction=workspace.transactions.find(t=>t.kind==="Purchase" && orderId(t)===orderId(order));
+    if(transaction) buttons.push(action("View purchase",()=>{showView("books-view");editBook(transaction)}));
+    else if(order.status!=="draft"&&order.status!=="cancelled") buttons.push(action("Record purchase",()=>{
+      showView("books-view");
+      editBook();
+      const fields=byId("book-form").elements;
+      fields.kind.value="Purchase";
+      fields.kind.onchange();
+      for(const key of ["vendor","order","date"]) fields.namedItem(key).value=order[key];
+      fields.cents.value=purchaseTotal(order)/100;
+    }));
+    if(active) buttons.push(action(order.status==="partial"?"Cancel remainder":"Cancel order",async()=>{
+      if(!window.confirm("Cancel "+order.order+"? Received stock and bookkeeping records will be kept.")) return;
+      await savePurchase({...order,status:"cancelled"},workspace.materials,"Order cancelled.");
+    }));
+    const status={draft:"Draft",ordered:"Ordered",partial:"Partially received",received:"Received",cancelled:"Cancelled"}[order.status];
+    const row=record(order.vendor+" · "+order.order+" · "+status,[order.date,formatMoney(purchaseTotal(order)),
+      order.expected&&"Expected "+order.expected].filter(Boolean).join(" · "),buttons);
+    const details=row.querySelector(".record-identity > div");
+    for(const line of order.lines) details.append(element("p",line.name+" · "+line.received+" of "+line.amount+" "+line.unit+" received · "+formatMoney(line.cost)));
+    if(transaction && transaction.cents!==purchaseTotal(order))
+      details.append(element("p","Bookkeeping total "+formatMoney(transaction.cents)+" differs from the order estimate. Review the purchase.","loss"));
+    if(openPurchase(order)&&order.expected&&order.expected<quoteDate()) details.append(element("p","Delivery overdue","loss"));
+    target.append(row);
+  }
+  if(!target.children.length) target.append(element("p","No orders in this view.","hint"));
+}
+
+function startPurchase(item){
+  const draft=workspace.purchaseOrders.find(o=>o.status==="draft"&&o.lines.some(l=>l.materialId===item.id));
+  editPurchase(draft);
+  if(!draft) addPurchaseLine(item);
+}
+
+function addPurchaseLine(item,line){
+  if([...poLines.children].some(row=>row.dataset.id===item.id)){
+    byId("po-error").textContent="This material is already listed. Change its quantity instead.";
+    return;
+  }
+  byId("po-error").textContent="";
+  const receiving=editingPurchase.receiving;
+  const plan=restockPlan(item,reservations(),workspace.purchaseOrders);
+  const original=line||{materialId:item.id,name:item.name,unit:item.unit,received:"0",
+    amount:plan.packs?plan.amount:item.purchase,cost:plan.packs?plan.cost:item.cost};
+  if(!poFields.vendor.value) poFields.vendor.value=supplierFor(item);
+  const row=element("fieldset",null,"book-fields");
+  row.dataset.id=item.id;
+  row.append(element("legend",original.name+" · "+original.unit));
+  const input=(title,value,step,min)=>{
+    const label=element("label",title);
+    const field=element("input");
+    Object.assign(field,{value,type:"number",min,step,required:true});
+    label.append(field);
+    row.append(label);
+    return field;
+  };
+  const remaining=remainingOrderQuantity(original);
+  if(receiving) row.append(element("span",original.received+" received · "+remaining+" outstanding"));
+  const amount=input(receiving?"Received now":"Quantity ordered",receiving?"0":original.amount,"0.000001",receiving?"0":"0.000001");
+  if(receiving){
+    amount.max=remaining;
+    amount.disabled=remaining==="0";
+    row.append(action("Receive remaining",()=>{amount.value=remaining;updatePurchaseTotal()}));
+    row.read=()=>[item.id,amount.value||"0"];
+  }else{
+    const cost=input("Line total ($)",original.cost/100,"0.01","0");
+    amount.oninput=()=>{cost.value=(Math.round(item.cost*Number(amount.value)/Number(item.purchase))/100).toFixed(2)};
+    row.append(element("span","Library rate · "+formatMoney(item.cost)+" per "+item.purchase+" "+item.unit,"hint"),
+      action("Remove",()=>{row.remove();updatePurchaseTotal()}));
+    row.read=()=>({...original,amount:amount.value,cost:hundredths(cost)});
+  }
+  poLines.append(row);
+  updatePurchaseTotal();
+}
+
+function updatePurchaseTotal(){
+  const output=byId("po-total");
+  try{
+    const lines=Array.from(poLines.children,r=>r.read());
+    if(editingPurchase.receiving){
+      const selected=lines.filter(([,v])=>Number(v)>0);
+      output.textContent=selected.length?selected.map(([id,v])=>{
+        const item=workspace.materials.find(m=>m.id===id);
+        return item.name+" · on hand after receipt "+Number((Number(item.stock)+Number(v)).toFixed(6))+" "+item.unit;
+      }).join(" · "):"Enter quantities delivered in this shipment.";
+    }else{
+      output.textContent="Estimated order total · "+formatMoney(purchaseTotal({lines,shipping:hundredths(poFields.shipping)}));
+    }
+  }catch{output.textContent="Check quantities and amounts."}
+}
+
+function editPurchase(order=null,receiving=false){
+  editingPurchase={order,receiving,base:workspace};
+  poLines.replaceChildren();
+  purchaseForm.reset();
+  byId("po-error").textContent="";
+  byId("po-heading").textContent=receiving?"Receive stock · "+order.order:order?"Edit purchase order":"New purchase order";
+  byId("po-help").textContent=receiving?"Record only what arrived. This updates stock and the outstanding quantities. Payments are recorded in Bookkeeping.":
+    "Use the supplier’s order number for invoice matching. Mark ordered after placing the order externally. Changing quantity recalculates the line total from the library rate. You can edit it.";
+  byId("po-picker").hidden=receiving;
+  byId("po-draft").hidden=receiving;
+  byId("po-confirm").textContent=receiving?"Save receipt":"Mark ordered";
+  byId("po-confirm").value=receiving?"receive":"ordered";
+  const defaults=order||{vendor:"",date:quoteDate(),order:"PO-"+crypto.randomUUID().slice(0,8).toUpperCase(),shipping:0};
+  for(const key of ["vendor","order","date","expected","shipping"]){
+    const field=poFields.namedItem(key);
+    field.value=key==="shipping"?defaults.shipping/100:defaults[key]||"";
+    field.disabled=receiving;
+  }
+  const vendors=new Set([...workspace.materials.map(supplierFor),...workspace.purchaseOrders.map(o=>o.vendor)].filter(Boolean));
+  byId("po-vendors").replaceChildren(...Array.from(vendors,v=>new Option(v,v)));
+  choices(byId("po-material"),"Choose a material",workspace.materials.map(m=>[materialOptionLabel(m),m.id]));
+  for(const line of order?.lines||[]) addPurchaseLine(workspace.materials.find(m=>m.id===line.materialId),line);
+  updatePurchaseTotal();
+  poDialog.showModal();
+}
+
+async function savePurchase(order,materials,message){
+  const purchaseOrders=[order,...workspace.purchaseOrders.filter(o=>o.id!==order.id)];
+  await persist({...workspace,purchaseOrders,materials});
+  byId("po-filter").value=order.status==="draft"||openPurchase(order)?"open":"history";
+  renderPurchasing();
+  if(materialImports.length) renderMaterialImports();
+  byId("po-feedback").textContent=message;
+  byId("purchasing").open=true;
+}
+
+function exportPurchase(order){
+  download("purchase-order.csv","text/csv",csv([
+    ["Supplier","Order","Date","Expected","Status"],[order.vendor,order.order,order.date,order.expected,order.status],
+    [],["Material","Unit","Ordered","Received","Line total USD"],
+    ...order.lines.map(l=>[l.name,l.unit,l.amount,l.received,(l.cost/100).toFixed(2)]),
+    ["Shipping, tax and fees","","","",(order.shipping/100).toFixed(2)],
+    ["Order total","","","",(purchaseTotal(order)/100).toFixed(2)]
+  ]));
+}
+
+byId("po-new").onclick=()=>editPurchase();
+byId("po-filter").onchange=renderPurchasing;
+byId("po-close").onclick=()=>poDialog.close();
+byId("po-add").onclick=()=>{
+  const item=workspace.materials.find(m=>m.id===byId("po-material").value);
+  if(item) addPurchaseLine(item);
+  else byId("po-error").textContent="Choose a material first.";
+};
+purchaseForm.oninput=updatePurchaseTotal;
+purchaseForm.onsubmit=async event=>{
+  event.preventDefault();
+  const {order,receiving,base}=editingPurchase;
+  const submit=event.submitter||byId("po-confirm");
+  if(purchaseForm.dataset.saving) return;
+  purchaseForm.dataset.saving="true";
+  try{
+    if(base!==workspace) throw Error("Data changed. Reopen the purchase order.");
+    const lines=Array.from(poLines.children,row=>row.read());
+    if(receiving){
+      const result=receivePurchase(order,workspace.materials,new Map(lines));
+      await savePurchase(result.order,result.materials,result.order.status==="received"?"Order received. Stock updated.":"Partial receipt saved. Remaining quantities are still on order.");
+    }else{
+      if(!lines.length) throw Error("Add a material to the order.");
+      const next={id:order?.id||crypto.randomUUID(),vendor:poFields.vendor.value.trim(),order:poFields.order.value.trim(),
+        date:poFields.date.value,expected:poFields.expected.value,shipping:hundredths(poFields.shipping),lines,status:submit.value};
+      if(next.status==="ordered"&&workspace.materials.some(m=>m.movements?.some(move=>orderId(move)===orderId(next))))
+        throw Error("Stock has already been recorded for this supplier order. Check stock history before ordering.");
+      await savePurchase(next,workspace.materials,next.status==="draft"?"Draft saved.":"Order marked as placed. Receive stock when it arrives.");
+    }
+    poDialog.close();
+  }catch(error){byId("po-error").textContent=error.message}
+  finally{delete purchaseForm.dataset.saving}
+};
+
+function completionDate(job){
+  const stamp=job.completedAt||job.stockRecordedAt||job.actualJob?.recordedAt;
+  return stamp && Number.isFinite(Date.parse(stamp))?quoteDate(new Date(stamp)):"";
+}
+
+function insightData(){
+  const completed=workspace.quotes.filter(job=>quoteWorkflowStage(job)==="completed");
+  const month=byId("insight-month").value;
+  const product=byId("insight-product");
+  const channel=byId("insight-channel");
+  const options=key=>[...new Set(completed.map(j=>j.input[key]))].filter(Boolean).sort().map(v=>[v,v]);
+  choices(product,"All products",options("product"));
+  choices(channel,"All channels",options("channel"));
+  const selected=completed.filter(j=>(!month||completionDate(j).startsWith(month))&&
+    (!product.value||product.value===j.input.product)&&(!channel.value||channel.value===j.input.channel))
+    .sort((a,b)=>completionDate(b).localeCompare(completionDate(a)));
+  const rows=selected.filter(j=>j.actualJob).map(job=>jobEconomics(job));
+  return {rows,pending:selected.filter(j=>!j.actualJob)};
+}
+
+const signedMoney=value=>(value>0?"+":"")+formatMoney(value);
+const signedMinutes=value=>(value>0?"+":"")+displayActualQuantity(value)+" min";
+const marginText=value=>value==null?"—":percent.format(value);
+const hourlyText=value=>value==null?"—":formatMoney(value)+"/hr";
+
+function insightTable(label,headers,rows){
+  const wrap=element("div",null,"table-scroll");
+  wrap.tabIndex=0;
+  wrap.setAttribute("role","region");
+  wrap.setAttribute("aria-label",label);
+  const table=element("table",null,"actuals-table insight-table");
+  const header=table.createTHead().insertRow();
+  for(const title of headers){
+    const th=element("th",title);
+    th.scope="col";
+    header.append(th);
+  }
+  const body=table.createTBody();
+  for(const cells of rows){
+    const tr=body.insertRow();
+    cells.forEach((value,i)=>{
+      const cell=element(i?"td":"th");
+      if(!i) cell.scope="row";
+      cell.append(value);
+      tr.append(cell);
+    });
+  }
+  wrap.append(table);
+  return wrap;
+}
+
+function pricingPanel(row){
+  const job=row.job;
+  const input=job.input;
+  const panel=element("div",null,"repeat-price");
+  const field=element("input");
+  Object.assign(field,{type:"number",min:"0",max:"99.99",step:"0.01",required:true,value:input.targetBasisPoints/100});
+  const label=element("label","Target margin (%)");
+  label.append(field);
+  const result=element("p");
+  result.setAttribute("role","status");
+  const draft=action("Start new quote",()=>{
+    const repeat=repeatPrice(job,hundredths(field));
+    if(!confirmQuoteReplacement()) return;
+    loadQuote(repeat);
+    savedEditorState="";
+    showView("quote-view");
+    byId("price").focus();
+    byId("quote-save-status").textContent="New unsaved quote based on job actuals. Check current rates, shipping and fees before sharing.";
+  });
+  const updatePrice=()=>{
+    try {
+      if(!field.checkValidity()) throw Error("Enter a target from 0 to 99.99%.");
+      const repeat=repeatPrice(job,hundredths(field));
+      const gap=repeat.priceCents-input.priceCents;
+      result.textContent="For "+input.quantity+" items · "+formatMoney(repeat.priceCents)+" per item · "+
+        (gap?signedMoney(gap)+" vs. original":"same as original");
+      draft.disabled=false;
+    }catch(error){
+      result.textContent=error.message;
+      draft.disabled=true;
+    }
+  };
+  field.oninput=updatePrice;
+  updatePrice();
+  panel.append(label,result,draft);
+  return panel;
+}
+
+function insightJob(row){
+  const {job}=row;
+  const details=element("details",null,"secondary-actions insight-job");
+  const summary=element("summary");
+  const title=[job.input.product,job.input.customer?.name,job.input.customer?.reference,job.input.channel,completionDate(job)].filter(Boolean).join(" · ");
+  summary.append(element("span",title),element("strong",formatMoney(row.profit)+" profit · "+marginText(row.margin),row.profit<0?"loss":""));
+  details.append(summary);
+  const comparison=element("dl",null,"plan-overview");
+  for(const [name,value] of [
+    ["Quoted profit",formatMoney(row.estimated.profitCents)],["Profit change",signedMoney(row.profitDelta)],
+    ["Materials & packaging",signedMoney(row.materialDelta)],["Labor time",signedMinutes(row.laborDelta)],
+    ["Machine time",signedMinutes(row.machineDelta)],["Owner earnings",hourlyText(row.hourly)],
+    ["Balance due",formatMoney(row.outstanding)],["Original price per item",formatMoney(job.input.priceCents)]
+  ]){
+    const fact=element("div");
+    fact.append(element("dt",name),element("dd",value));
+    comparison.append(fact);
+  }
+  details.append(comparison,element("p","Order value "+formatMoney(row.revenue)+" after sales tax · Production "+formatMoney(row.actual.productionCents)+
+    " · Shipping "+formatMoney(row.shipping)+" ("+row.shippingSource+") · Fees "+formatMoney(row.fees)+" ("+row.feeSource+")","hint"));
+  if(row.differences.length){
+    details.append(element("h3","Usage changes"),insightTable("Usage changes",["Cost item","Quoted","Actual","Change","Cost change"],
+      row.differences.map(d=>[d.label,d.quoted+" "+d.unit,d.used+" "+d.unit,
+        (d.delta>0?"+":"")+displayActualQuantity(d.delta)+" "+d.unit,signedMoney(d.cost)])));
+  }else details.append(element("p","Recorded usage matched the quote.","hint"));
+  details.append(element("h3","Price a repeat order"),pricingPanel(row),
+    element("p","Uses this job’s quantities, original rates, fee terms, setup, discount and quoted shipping charge, with the seller shipping cost shown above. Later shipping charges and customer details are excluded. Review rates before reusing.","hint"));
+  const controls=element("div",null,"actions");
+  controls.append(action("View job costs",()=>openQuoteUsage(job)),action("Open job",()=>goToScheduledJob(job)));
+  details.append(controls);
+  return details;
+}
+
+function renderInsights(){
+  const {rows,pending}=insightData();
+  const target=byId("insight-results");
+  const missing=byId("insight-pending");
+  target.replaceChildren();
+  missing.replaceChildren();
+  byId("insight-export").disabled=!rows.length;
+  byId("insight-status").textContent=rows.length+" completed "+(rows.length===1?"job":"jobs")+" with actuals · "+pending.length+" excluded without actuals";
+  if(pending.length){
+    const details=element("details",null,"secondary-actions");
+    details.open=!rows.length;
+    details.append(element("summary","Missing actuals ("+pending.length+")"));
+    for(const job of pending){
+      const canRecord=job.input.recipe.length>0;
+      details.append(record(job.input.product,[job.input.customer?.name,completionDate(job),!canRecord&&"No production recipe"].filter(Boolean).join(" · "),
+        [canRecord?action("Record actuals",()=>openQuoteUsage(job)):action("Open job",()=>goToScheduledJob(job))]));
+    }
+    missing.append(details);
+  }
+  if(!rows.length){
+    target.append(element("p","Complete a job and record its materials and time to compare profit with your quote.","hint"));
+    return;
+  }
+  const totals=summarizeJobs(rows);
+  const figures=element("dl",null,"plan-overview");
+  for(const [name,value] of [
+    ["Job profit",formatMoney(totals.profit)],["Margin",marginText(totals.margin)],
+    ["Profit vs. quoted",signedMoney(totals.profitDelta)],["Owner earnings",hourlyText(totals.hourly)],
+    ["Balance due",formatMoney(totals.outstanding)]
+  ]){
+    const cell=element("div");
+    cell.append(element("dt",name),element("dd",value));
+    figures.append(cell);
+  }
+  target.append(figures,element("p","Profit includes the cost of owner labor. Hourly earnings add that cost back to profit and divide by recorded owner hours. Jobs without owner time are excluded from that rate.","hint"),
+    element("h3","Products by total profit"),
+    insightTable("Product profitability",["Product","Jobs","Items","Profit","Per item","Margin","Owner earnings"],
+      rankProducts(rows).map(p=>[p.name,String(p.count),String(p.units),formatMoney(p.profit),formatMoney(p.perItem),marginText(p.margin),hourlyText(p.hourly)])),
+    element("h3","Actual versus quoted"),
+    element("p","Materials and packaging "+signedMoney(totals.materialDelta)+" · Labor "+signedMinutes(totals.laborDelta)+" · Machine "+signedMinutes(totals.machineDelta)),
+    element("p","Open a job to see usage changes and calculate a repeat price.","hint"));
+  for(const row of rows) target.append(insightJob(row));
+}
+
+for(const id of ["insight-month","insight-product","insight-channel"]) byId(id).onchange=renderInsights;
+byId("insight-clear").onclick=()=>{
+  for(const id of ["insight-month","insight-product","insight-channel"]) byId(id).value="";
+  renderInsights();
+};
+byId("insight-export").onclick=safely(()=>{
+  const {rows}=insightData();
+  const dollars=cents=>cents==null?"":Number((cents/100).toFixed(2));
+  download("dacha-craft-profitability.csv","text/csv",csv([
+    ["Completed","Job ID","Product","Channel","Quantity","Order less tax USD","Outstanding USD","Production USD","Shipping USD","Shipping source","Fees USD","Fee source","Quoted profit USD","Job profit USD","Margin %","Owner minutes","Owner USD per hour","Materials change USD","Labor change min","Machine change min","Original USD per item","Target %","Repeat USD per item"],
+    ...rows.map(r=>{
+      const {job}=r;
+      let price;
+      try {price=repeatPrice(job).priceCents} catch {price=null}
+      return [completionDate(job),job.id,job.input.product,job.input.channel,job.input.quantity,dollars(r.revenue),dollars(r.outstanding),
+        dollars(r.actual.productionCents),dollars(r.shipping),r.shippingSource,dollars(r.fees),r.feeSource,dollars(r.estimated.profitCents),
+        dollars(r.profit),r.margin==null?"":Number((100*r.margin).toFixed(2)),r.ownerMinutes,dollars(r.hourly),dollars(r.materialDelta),
+        r.laborDelta,r.machineDelta,dollars(job.input.priceCents),job.input.targetBasisPoints/100,dollars(price)];
+    })
+  ]));
+});
+
+renderWorkspace();
+updatePlan();
