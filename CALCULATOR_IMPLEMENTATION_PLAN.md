@@ -106,3 +106,35 @@ Use disposable browser profiles throughout. Record the browser, fixture, expecte
 
 - Move the shared amount into the same editor as named lines while retaining its existing storage field. Label the allocation basis and display the combined additional selling cost, excluding fees and shipping already covered by quotes. Keep channel and product contributions visible.
 - In forecast.test.mjs and the browser, compare a legacy plan before editing, after saving and after reopening. Preserve revenue, contribution, operating profit and cash. Add a channel-only expense, verify a single statement deduction, reconcile allocations including rounding, and compare CSV totals. Check zero orders and excluded expenses.
+
+## Phase 11 · Business dashboard
+
+**Verified December 15, 2026.** Dashboard is the default workspace. The financial cards open the source register or job filters. Today's priorities link to due production, pending shipments, overdue payments, low stock and bookkeeping review. Quick actions reuse the quote editor, payment flow, expense form and material library.
+
+- Month-to-date figures use reviewed cash events through today in local time. Revenue excludes collected sales tax and nets customer refunds. Expenses include processing fees and deduct supplier refunds. Net cash includes tax collected.
+- Outstanding balances include accepted and completed jobs across all dates. Deposits are considered due upon acceptance and remaining amounts upon completion. Only amounts outstanding after their due day are overdue. Unscheduled work remains in the calendar. Shipping counts jobs with at least one pending shipment due through today.
+- 24 automated tests passed. Isolated Chrome verified the landing page, all nine links, quick actions, draft preservation, single and multiple outstanding jobs, and desktop and narrow layouts. A $225 order with a $100 payment, $25 refund and $13 expenses produced $75 revenue, $62 net cash and $150 outstanding. No live data was edited.
+
+## Phase 12 · Automatic inventory reservations
+
+**Verified December 15, 2026.** Accepted orders reserve linked materials using full recipe quantities including repeated rows, setup and batch yields. Holds are calculated from saved orders, so reloading or restoring the same order cannot duplicate them. Existing accepted jobs are included. Historical completed jobs are unchanged.
+
+- The material library shows on hand, reserved, available and links to the jobs. Available quantities and lower range estimates drive new quote checks, calendar readiness, dashboard low-stock counts and library filters. A job excludes its own hold when checking requirements. Shortages are flagged without reducing physical inventory below zero.
+- Newly completed jobs keep reservations until actuals are saved. Actuals release the hold and optionally deduct actual usage in the same workspace save. Subsequent corrections leave prior stock movements intact. To adjust a previously recorded deduction, use the stock correction workflow.
+- 28 automated tests passed. Disposable Chrome verified reserving 3 sq ft, using 2.5 sq ft, leaving 0.5 sq ft and preventing a second deduction. Two jobs requesting 4 sq ft against 3 sq ft showed a 1 sq ft shortage after reload. Saving without deduction released only that job’s reservation and preserved physical stock. Narrow layout checked at 375 pixels.
+
+## Phase 13 · Purchase orders and restocking
+
+**Verified December 15, 2026.** Open Dashboard → Restocking or Material library → Purchase orders & restocking. Suggestions use the lower on-hand quantity plus remaining ordered quantities, less reservations. At or below the low-stock threshold, suggest the minimum whole number of purchase packs that brings projected stock above it. The library purchase quantity and cost provide editable defaults. Check pack sizes when the last purchase represented several packs.
+
+- Review suggestions individually or together by supplier. Drafts do not count as incoming. Mark orders placed externally, track the expected date, export CSV, receive deliveries in batches and cancel outstanding quantities. Incoming stock becomes available only on receipt. Library rates remain unchanged.
+- Use the same supplier and order number as the invoice. Matching PDFs are retained for bookkeeping review. Receive the order’s stock through Purchase orders. An order or stock receipt alone creates no payment.
+- All 32 tests passed. Chrome verified that reserving 3 sq ft triggered a 3 sq ft suggestion. Ordering left 3 on hand. Two deliveries increased stock to 4 then 6, with one movement per receipt. Checked cancellation, CSV export, duplicate confirmation and invoice imports, and a clean-profile restore of a partial order with two documents followed by receipt of the remainder. No live supplier orders were placed.
+
+## Phase 14 · Actual profitability and pricing insights
+
+**Verified December 15, 2026.** Dashboard → Profitability & pricing ranks products by total profit for completed jobs with recorded actuals. Filter by completion month, channel or product and export matching jobs to CSV. Jobs missing actuals are listed separately.
+
+- Profit deducts owner labor and reflects the full order less recorded sales tax, production, shipping and fees. Outstanding balances are shown separately. Enter actual shipping and fees in job actuals, including zero. Blank amounts use quoted shipping and estimated fees unless a fully paid job has recorded positive payment fees.
+- Owner earnings per hour add owner labor back to profit for jobs with owner time. Expand a job to compare usage, change the target margin and start an unsaved repeat quote using recorded usage and the original selling rates. CSV uses the original target.
+- All 36 tests passed. Chrome at 375 px verified a $675 unpaid order with $40 production, $5 shipping and $2 fees showed $628 profit. Verified month filtering, numeric negative CSV changes, and a 50% target opening a new $30 per item quote using the original zero fee rate without changing saved jobs.

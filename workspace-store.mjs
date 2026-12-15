@@ -1,11 +1,11 @@
 export const workspaceKey = "dacha-craft-workspace-v1";
 export const workspaceVersion = 2;
-export const workspaceCollections = ["materials", "quotes", "plans", "products", "customers", "transactions"];
+export const workspaceCollections = ["materials", "quotes", "plans", "products", "customers", "transactions", "purchaseOrders"];
 
 export function emptyWorkspace() {
   return {
     version: workspaceVersion, revision: 0,
-    transactions: [], materials: [], quotes: [], plans: [], products: [], customers: [], shopRates: null,
+    purchaseOrders: [], transactions: [], materials: [], quotes: [], plans: [], products: [], customers: [], shopRates: null,
   };
 }
 
@@ -13,7 +13,7 @@ export function validateWorkspace(source, validateRecords) {
   if (source?.version !== 1 && source?.version !== workspaceVersion) {
     throw new Error("Unsupported backup version.");
   }
-  source = { transactions: [], ...source };
+  source = { purchaseOrders: [], transactions: [], ...source };
   const data = source.version === 1
     ? { ...source, version: workspaceVersion, revision: 0, products: source.products ?? [], customers: source.customers ?? [] }
     : source;

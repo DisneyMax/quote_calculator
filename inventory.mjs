@@ -1,3 +1,5 @@
+import { calculateQuote, quoteWorkflowStage } from "./quote.mjs";
+
 function scaled(value, precision = 6) {
   const match = /^(\d+)(?:\.(\d+))?$/.exec(String(value));
   if (!match || (match[2]?.length ?? 0) > precision) throw new Error("Enter a nonnegative quantity with up to six decimal places.");
@@ -70,29 +72,74 @@ export function convertMaterialUnit(item, unit) {
   return converted;
 }
 
-export function quoteMaterialNeeds(lines, materials) {
+// Reservations are derived from saved jobs, never written as stock movements.
+export function reservesStock(job) {
+  const stage = quoteWorkflowStage(job);
+  return !job.stockRecordedAt && !job.actualJob &&
+    (stage === "accepted" || (stage === "completed" && job.pendingStock === true));
+}
+
+export function reservationIndex(jobs, materials) {
+  const index = new Map();
+  for (const job of jobs) {
+    if (!reservesStock(job)) continue;
+    const needs = quoteMaterialNeeds(calculateQuote(job.input).lines, materials);
+    for (const need of needs) {
+      if (!index.has(need.id)) index.set(need.id, []);
+      index.get(need.id).push({ job, amount: need.required, unit: need.unit, compatible: need.matchingUnit });
+    }
+  }
+  return index;
+}
+
+export function stockPosition(item, reservations, excludeJob) {
+  const holds = (reservations?.get(item.id) ?? []).filter(hold => hold.job.id !== excludeJob);
+  const reserved = holds.reduce((sum, hold) => hold.compatible ? sum + scaled(hold.amount, 9) : sum, 0n);
+  const lower = scaled(item.stock, 9) - reserved;
+  const upper = scaled(item.stockUpper ?? item.stock, 9) - reserved;
+  const unknown = holds.some(hold => !hold.compatible);
+  return {
+    holds, unknown, reserved: quantity(reserved, 9),
+    available: quantity(lower > 0n ? lower : 0n, 9),
+    availableUpper: upper > 0n && upper > lower ? quantity(upper, 9) : undefined,
+    shortage: lower < 0n ? quantity(-lower, 9) : "0",
+    low: unknown || lower <= scaled(item.lowStock || "0", 9)
+  };
+}
+
+export function quoteMaterialNeeds(lines, materials, reservations, excludeJob) {
+  const stock = new Map(materials.map(item => [item.id, item]));
   const needs = new Map();
   for (const line of lines) {
     if (!line.material?.id) continue;
     const use = scaled(line.totalUsage, 9);
     if (!use) continue;
-    const { id, unit } = line.material;
+    const { id } = line.material;
+    let unit = line.material.unit;
+    let converted = line.totalUsage;
+    const item = stock.get(id);
+    if (item && canonicalStockUnit(unit) !== canonicalStockUnit(item.unit)) {
+      try {
+        converted = convertStockQuantity(converted, unit, item.unit, 9);
+        unit = item.unit;
+      } catch { /* An incompatible or unrepresentable quantity is flagged below. */ }
+    }
     const key = JSON.stringify([id, canonicalStockUnit(unit)]);
     const entry = needs.get(key) ?? { id, unit, label: line.label, use: 0n };
-    entry.use += use;
+    entry.use += scaled(converted, 9);
     needs.set(key, entry);
   }
-  const stock = new Map(materials.map(item => [item.id, item]));
   return Array.from(needs.values(), ({ id, unit, label, use }) => {
     const item = stock.get(id);
     const matchingUnit = canonicalStockUnit(item?.unit) === canonicalStockUnit(unit);
     let availability = "unavailable";
-    if (matchingUnit) {
-      const lower = scaled(item.stock, 9);
-      const upper = scaled(item.stockUpper ?? item.stock, 9);
+    const position = item && stockPosition(item, reservations, excludeJob);
+    if (matchingUnit && !position.unknown) {
+      const lower = scaled(position.available, 9);
+      const upper = scaled(position.availableUpper ?? position.available, 9);
       availability = use <= lower ? "enough" : use <= upper || item.stockPlus ? "possible" : "short";
     }
-    return { id, unit, label: item?.name ?? label, item, matchingUnit, availability,
+    return { id, unit, label: item?.name ?? label, item, matchingUnit, availability, position,
       required: quantity(use, 9), movementQuantity: quantity((use + 500n) / 1000n) };
   });
 }
@@ -150,4 +197,88 @@ export function recordStock(item, { kind, amount, upper, plus, partial = false, 
   if (orderKey) Object.assign(movement, { orderKey, order: source.order, vendor: source.vendor });
   result.movements = [...(item.movements ?? []), movement];
   return result;
+}
+
+export function openPurchase(order) {
+  return ["ordered","partial"].includes(order.status);
+}
+
+export function remainingOrderQuantity(line) {
+  const left=scaled(line.amount)-scaled(line.received??"0");
+  if(left<0n) throw Error("Received quantity exceeds the order.");
+  return quantity(left);
+}
+
+// The threshold itself triggers low stock, so replenish strictly above it.
+export function restockPlan(item, reservations, orders) {
+  const position=stockPosition(item,reservations);
+  let incoming=0n;
+  const drafts=[];
+  for(const order of orders){
+    const line=order.lines.find(l=>l.materialId===item.id);
+    if(!line) continue;
+    if(order.status==="draft") drafts.push(order);
+    if(openPurchase(order)) incoming+=scaled(remainingOrderQuantity(line),9);
+  }
+  const deficit=scaled(position.reserved,9)+scaled(item.lowStock||"0",9)-scaled(item.stock,9)-incoming;
+  const pack=scaled(item.purchase,9);
+  const packs=position.unknown||deficit<0n?0n:deficit/pack+1n;
+  return {position,drafts,incoming:quantity(incoming,9),packs:Number(packs),
+    amount:quantity(packs*pack,9),cost:Number(packs*BigInt(item.cost))};
+}
+
+export function validatePurchaseOrders(orders,materials) {
+  const library=new Map(materials.map(m=>[m.id,m]));
+  const numbers=new Set();
+  for(const order of orders){
+    if(!["draft","ordered","partial","received","cancelled"].includes(order.status) ||
+      !order.vendor?.trim() || !order.order?.trim() || !order.lines?.length ||
+      !Number.isSafeInteger(order.shipping)||order.shipping<0 ||
+      !Number.isFinite(Date.parse(order.date)) || (order.expected&&!Number.isFinite(Date.parse(order.expected))))
+      throw Error("Check the supplier, reference, dates and order lines.");
+    const key=JSON.stringify([order.vendor.trim().toLowerCase(),order.order.trim().toLowerCase()]);
+    if(numbers.has(key)) throw Error("This supplier order number is already in use.");
+    numbers.add(key);
+    const ids=new Set();
+    let any=false,complete=true,total=order.shipping;
+    for(const line of order.lines){
+      const material=library.get(line.materialId);
+      if(!line.materialId||!line.name||!line.unit||ids.has(line.materialId)||scaled(line.amount)<=0n||
+        !Number.isSafeInteger(line.cost)||line.cost<0) throw Error("Choose each material once and enter a positive quantity and valid cost.");
+      ids.add(line.materialId);
+      total+=line.cost;
+      if(!Number.isSafeInteger(total)) throw Error("Order total is too large.");
+      if((order.status==="draft"||openPurchase(order))&&(!material||canonicalStockUnit(material.unit)!==canonicalStockUnit(line.unit)))
+        throw Error("Finish or cancel the purchase order for "+line.name+" before deleting it or changing its unit.");
+      if(remainingOrderQuantity(line)!=="0") complete=false;
+      if(scaled(line.received??"0")>0n) any=true;
+    }
+    if(order.status!=="cancelled" && (complete?order.status!=="received":any?order.status!=="partial":!["draft","ordered"].includes(order.status)))
+      throw Error("The order status does not match its receipts.");
+  }
+}
+
+export function receivePurchase(order,materials,amounts,date=new Date().toISOString()) {
+  if(!openPurchase(order)) throw Error("Only outstanding orders can be received.");
+  const library=new Map(materials.map(m=>[m.id,m]));
+  let changed=false;
+  const lines=order.lines.map(line=>{
+    const amount=scaled(amounts.get(line.materialId)||"0");
+    if(!amount) return line;
+    if(amount>scaled(remainingOrderQuantity(line))) throw Error("Check the outstanding quantity for "+line.name+".");
+    const item=library.get(line.materialId);
+    if(!item||canonicalStockUnit(item.unit)!==canonicalStockUnit(line.unit)) throw Error("Review the stock unit for "+line.name+".");
+    const received=scaled(line.received||"0")+amount;
+    const source={vendor:order.vendor,order:order.order,date:order.date,document:"Purchase order",unit:line.unit,purchase:line.amount};
+    const next=recordStock(item,{kind:"receive",source,amount:quantity(amount),partial:received<scaled(line.amount),date,note:"Purchase order receipt"});
+    next.movements.at(-1).purchaseOrderId=order.id;
+    const sources=item.sources?.length?item.sources:item.source?[item.source]:[];
+    if(!sources.some(s=>receiptKey(s)===receiptKey(source))) next.sources=[...sources,source];
+    library.set(item.id,next);
+    changed=true;
+    return {...line,received:quantity(received)};
+  });
+  if(!changed) throw Error("Enter at least one quantity received.");
+  const status=lines.every(l=>remainingOrderQuantity(l)==="0")?"received":"partial";
+  return {order:{...order,lines,status},materials:[...library.values()]};
 }
