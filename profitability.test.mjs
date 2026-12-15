@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {jobEconomics,summarizeJobs,rankProducts,repeatPrice,calculateQuote} from "./quote.mjs";
+import {costComparison,applyActualsToRecipe,jobEconomics,summarizeJobs,rankProducts,repeatPrice,calculateQuote} from "./quote.mjs";
 
 const input={product:"Tag",channel:"Direct",priceCents:5000,quantity:2,batch:{started:1,sellable:1},
  targetBasisPoints:5000,shippingCents:500,feeBasisPoints:300,customer:{name:"Example"},
@@ -50,4 +50,29 @@ test("repeat pricing preserves the order, strips private fields and meets the se
  assert.deepEqual(job,original);
  assert.throws(()=>repeatPrice(job,9800));
  assert.throws(()=>repeatPrice({...job,actualJob:{amounts:{hide:"0",owner:"0",laser:"0"}}}));
+});
+test("cost review reconciles materials, owner labor, machine usage and profit",()=>{
+ const actualJob={amounts:{...job.actualJob.amounts,owner:"65"}};
+ const report=costComparison(jobEconomics({input,actualJob}));
+ const find=label=>report.find(row=>row.label===label);
+ assert.equal(find("Labor time").delta,35);
+ assert.equal(find("Labor cost").delta,1400);
+ assert.equal(find("Machine time").delta,2);
+ assert.equal(find("Materials and packaging").delta,500);
+ assert.equal(find("Profit").delta,-1902);
+ assert.equal(find("Production cost").delta,1902);
+});
+test("recipe preview normalizes per-item amounts and preserves job history and unrelated rows",()=>{
+ const saved=structuredClone(job);
+ const template=structuredClone(input);
+ template.recipe.push({...template.recipe[1],id:"new"});
+ const preview=applyActualsToRecipe(template,input,job.actualJob.amounts);
+ assert.equal(preview.changed,3);
+ assert.equal(preview.recipe[0].usage,"1.25");
+ assert.equal(preview.recipe[3],template.recipe[3]);
+ assert.deepEqual(job,saved);
+ assert.equal(template.recipe[0].usage,"1");
+ const next={...template,recipe:preview.recipe};
+ assert.equal(applyActualsToRecipe(next,input,job.actualJob.amounts).changed,0);
+ assert.deepEqual(job,saved);
 });

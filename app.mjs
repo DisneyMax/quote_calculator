@@ -1,11 +1,11 @@
 import {monthly} from "./forecast.mjs";
 import {monthToDate, contributesTo, cashBreakdown, paymentPriority, needsReview, confirmPurchase, attach, bundle, restoreDocuments, restoreSummary, verifyDocuments, documentBytes, paymentRows, balanceAfter, mergeOrder, orderId, cash, validateEntry} from "./books.mjs";
-import { dueWork, triage, planSchedule, weeklyLoad, shiftDay, weekday } from "./calendar.mjs";
+import { dailyQueue, dueWork, triage, planSchedule, weeklyLoad, shiftDay, weekday } from "./calendar.mjs";
 import { createWorkspaceStore, emptyWorkspace, previewWorkspaceMerge, reviewWorkspaceChanges, validateWorkspace, WorkspaceConflict, workspaceKey } from "./workspace-store.mjs";
-import { jobEconomics, summarizeJobs, rankProducts, repeatPrice, advanceQuoteWorkflow, applyActualsToRecipe, calculateActualJob, calculateCutArea, calculateQuote, machineRate, quoteWorkflowStage, solvePrice } from "./quote.mjs";
+import { costComparison, jobEconomics, summarizeJobs, rankProducts, repeatPrice, advanceQuoteWorkflow, applyActualsToRecipe, calculateActualJob, calculateCutArea, calculateQuote, machineRate, quoteWorkflowStage, solvePrice } from "./quote.mjs";
 import { luggageTag } from "./examples/luggage-tag-data.mjs";
 import { applyImportedMaterial, importDocumentKey, matchesImport, materialSources, readMaterialImport } from "./material-import.mjs";
-import { restockPlan, openPurchase, receivePurchase, remainingOrderQuantity, validatePurchaseOrders, applyQuoteUsage, canonicalStockUnit, convertMaterialUnit, convertStockQuantity, reservationIndex, stockPosition, reservesStock, matchesMaterialSearch, quoteMaterialNeeds, receiptKey, recordStock } from "./inventory.mjs";
+import { restockPlan, openPurchase, receivePurchase, remainingOrderQuantity, validatePurchaseOrders, applyQuoteUsage, canonicalStockUnit, convertMaterialUnit, convertStockQuantity, reservationNeeds, reservationIndex, stockPosition, reservesStock, matchesMaterialSearch, quoteMaterialNeeds, receiptKey, recordStock } from "./inventory.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("quote-form");
@@ -21,7 +21,7 @@ const defaultShopRates = {
   })),
 };
 const ownerRateId = "shop-owner-labor";
-const quoteStageLabels = { draft: "Draft", ready: "Ready to send", sent: "Sent", accepted: "Accepted", completed: "Completed" };
+const quoteStageLabels = { draft: "Draft", ready: "Ready to send", sent: "Sent", accepted: "Accepted", completed: "Completed", cancelled: "Cancelled" };
 const recipe = byId("recipe");
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 2 });
@@ -67,6 +67,7 @@ function availableLabel(item, position = stockPosition(item, reservations())) {
 }
 
 function jobNeeds(item, lines = calculateQuote(item.input).lines) {
+  if(reservesStock(item)) return reservationNeeds(item,workspace.materials,reservations());
   return quoteMaterialNeeds(lines, workspace.materials, reservations(), item.id);
 }
 let pendingWorkspaceWrites = 0;
@@ -231,7 +232,7 @@ window.addEventListener("storage", event => {
     if (incoming.raw === workspaceSnapshot.raw) return;
     const canRefresh = !pendingWorkspaceWrites && !openQuote && !openPlan && !materialImports.length &&
       !document.querySelector("dialog[open]") && byId("material-form").hidden && byId("customer-form").hidden &&
-      (!byId("dashboard-view").hidden || !byId("saved-view").hidden || !byId("library-view").hidden || !byId("books-view").hidden) && JSON.stringify(readQuote()) === savedEditorState;
+      (!byId("today-view").hidden || !byId("dashboard-view").hidden || !byId("saved-view").hidden || !byId("library-view").hidden || !byId("books-view").hidden) && JSON.stringify(readQuote()) === savedEditorState;
     if (canRefresh) {
       workspaceSnapshot = incoming;
       workspace = incoming.data;
@@ -246,7 +247,13 @@ window.addEventListener("storage", event => {
   }
 });
 
-function showView(id) {
+function showView(id,fromHistory=false) {
+  if(!fromHistory && id!=="customer-view"){
+    const path=id==="plan-view" && !byId("calendar-panel").hidden ? "/plan/calendar" :
+      viewTabs.find(link=>link.dataset.view===id).pathname;
+    if(location.pathname!==path) history.pushState(null,"",path);
+  }
+  if(id==="today-view") renderToday();
   if(id==="dashboard-view") renderDashboard();
   if(id==="saved-view") renderSavedQuotes();
   if (id === "books-view") renderBooks();
@@ -262,11 +269,10 @@ function showView(id) {
   for (const button of document.querySelectorAll("[data-view]")) {
     const active = button.dataset.view === id;
     byId(button.dataset.view).hidden = !active;
-    button.setAttribute("aria-selected", String(active));
-    button.tabIndex=active?0:-1;
+    markCurrent(button,active,button.pathname===location.pathname || location.pathname==="/" ? "page":"location");
   }
   if (id === "quote-view") update();
-  if (id === "rates-view") showShopRates();
+  if (id === "rates-view" && !pendingRateForms.size) showShopRates();
 }
 
 function hundredths(input) {
@@ -990,6 +996,7 @@ byId("quote-material-search").addEventListener("input", renderQuoteMaterialPicke
 
 function renderWorkspace() {
   renderPurchasing();
+  if(!byId("today-view").hidden) renderToday();
   if(!byId("dashboard-view").hidden) renderDashboard();
   if (!byId("books-view").hidden) renderBooks();
   if (!byId("calendar-panel").hidden) renderCalendar();
@@ -1048,7 +1055,7 @@ function renderWorkspace() {
       for (const {job,amount,unit:heldUnit} of position.holds) {
         const label=[job.input.product,job.input.customer?.name,job.input.customer?.reference,amount+" "+heldUnit,
           job.pendingStock?"Awaiting actuals":"Accepted"].filter(Boolean).join(" · ");
-        details.append(action(label,()=>goToScheduledJob(job)));
+        details.append(jobLink(job,label));
       }
       content.append(details);
     }
@@ -1749,6 +1756,10 @@ function validateShopRates(rates) {
 
 const shopRateForm = byId("shop-rates-form");
 const machineRateForm = byId("machine-rate-form");
+const pendingRateForms = new Set();
+for (const editor of [shopRateForm,machineRateForm]) {
+  editor.addEventListener("input",()=>pendingRateForms.add(editor));
+}
 const machineField = name => machineRateForm.elements.namedItem(name);
 
 function showShopRates(selectedId = machineField("profile").value) {
@@ -1801,6 +1812,7 @@ shopRateForm.addEventListener("submit", safely(async event => {
     electricityCents: hundredths(shopRateForm.elements.namedItem("electricity")) };
   validateShopRates(shopRates);
   await persist({ ...workspace, shopRates });
+  pendingRateForms.delete(shopRateForm);
   byId("shop-rates-status").textContent = "Shop rates saved.";
   previewMachineRate();
 }));
@@ -1825,7 +1837,10 @@ machineRateForm.addEventListener("submit", safely(async event => {
   const shopRates = { ...settings, machines };
   validateShopRates(shopRates);
   await persist({ ...workspace, shopRates });
+  pendingRateForms.delete(machineRateForm);
+  const unsavedRates = pendingRateForms.has(shopRateForm) ? new FormData(shopRateForm) : null;
   showShopRates(machine.id);
+  if(unsavedRates) for(const [key,value] of unsavedRates) shopRateForm.elements.namedItem(key).value=value;
   byId("machine-save-status").textContent = "Machine profile saved.";
 }));
 
@@ -1874,6 +1889,7 @@ function openSavedQuote(item, editReady = false, replacementConfirmed = false) {
 
 function renderSavedQuotes() {
   const list = byId("saved-quotes");
+  if(renderJobDetail(list)) return;
   const search = byId("saved-quote-search").value.trim().toLowerCase();
   const stageFilter = byId("saved-quote-stage").value;
   const paymentFilter = byId("saved-quote-payment").value;
@@ -1887,6 +1903,7 @@ function renderSavedQuotes() {
     const balance = paymentBalance(total, quotePayments(item));
     if (stageFilter && stageFilter !== stage || !match.includes(search)) continue;
     if (["outstanding","overdue"].includes(paymentFilter) && !jobPaymentsDue(item,quoteDate())[paymentFilter]) continue;
+    if (stage==="cancelled" && paymentFilter) continue;
     if (paymentFilter === "due" && (!item.final || balance <= 0)) continue;
     if (paymentFilter === "paid" && (!item.final || total <= 0 || balance !== 0)) continue;
     if (actualsFilter === "pending" && (stage !== "completed" || item.actualJob || !item.input.recipe.length)) continue;
@@ -1925,7 +1942,7 @@ document.addEventListener("click", event => {
   }
 });
 
-function savedQuoteRow(item, stage) {
+function savedQuoteRow(item, stage, detail=false) {
   const quote = calculateQuote(item.input);
   const hasCosts = quote.lines.length > 0;
   const customer = () => previewCustomerQuote(item.input, "saved-view", item.savedAt);
@@ -1946,7 +1963,7 @@ function savedQuoteRow(item, stage) {
     primary = action("Check materials", () => checkSavedQuoteMaterials(item, quote));
     actions.push(action("Mark completed", () => moveSavedQuote(item.id, "completed")));
   } else {
-    primary = balance > 0 ? action("Record payment", () => requestQuotePayment(item))
+    primary = stage==="cancelled" ? action("View customer quote",customer) : balance > 0 ? action("Record payment", () => requestQuotePayment(item))
       : hasCosts ? action(item.actualJob ? "View job costs" : "Record actuals", () => openQuoteUsage(item))
       : action("Open customer quote", customer);
   }
@@ -1963,7 +1980,12 @@ function savedQuoteRow(item, stage) {
     }
     if (payments.length) paymentActions.append(action("View receipts", () => viewQuoteReceipts(item)));
   }
-  if (stage !== "draft" && balance > 0) {
+  if(stage==="accepted") options.append(action("Cancel job",()=>cancelAcceptedJob(item)));
+  if(stage==="cancelled" && payments.length) paymentActions.append(action("View receipts",()=>viewQuoteReceipts(item)));
+  if(stage==="completed" && reservesStock(item)){
+    paymentActions.append(action("Release reservations",()=>closeReservations(item)));
+  }
+  if (stage !== "cancelled" && stage !== "draft" && balance > 0) {
     paymentActions.append(action("Preview payment request", () => openPaymentRequest(item)));
   }
   if (canEditCompletedShipping(item)) {
@@ -2014,13 +2036,13 @@ function savedQuoteRow(item, stage) {
   const row = record(item.input.product, "",
     [primary, more, ...actions, ...(paymentActions.childElementCount ? [paymentActions] : [])]);
   const identity = row.querySelector(".record-identity > div");
-  const title = action(item.input.product, internal);
+  const title = detail ? action("View detailed quote",internal) : jobLink(item,item.input.product);
   title.classList.add("saved-quote-title");
   const facts = element("dl", null, "saved-quote-facts");
   const date = item.input.customer?.issued || quoteDate(new Date(item.savedAt));
   const values = [["Customer", item.input.customer?.name || "—"], ["Quote date", date],
     [item.additionalShippingCents ? "Order total with added shipping" : "Quote total", formatMoney(orderTotal)]];
-  if (item.final) values.push(["Balance due", formatMoney(balance)]);
+  if (item.final && stage!=="cancelled") values.push(["Balance due", formatMoney(balance)]);
   const late=jobPaymentsDue(item,quoteDate()).overdue;
   if(late) values.push(["Overdue", formatMoney(late)]);
   for (const [label, value] of values) {
@@ -2029,10 +2051,15 @@ function savedQuoteRow(item, stage) {
     facts.append(fact);
   }
   const statuses = [quoteStageLabels[stage], item.input.customer?.reference,
-    item.final && balance > 0 ? (balance < orderTotal ? "Partially paid" : payments.length ? "Refunded" : "Unpaid") : item.final && orderTotal > 0 ? "Paid in full" : "",
+    stage==="cancelled" ? "Cancelled "+quoteDate(new Date(item.cancelledAt)) : item.final && balance > 0 ? (balance < orderTotal ? "Partially paid" : payments.length ? "Refunded" : "Unpaid") : item.final && orderTotal > 0 ? "Paid in full" : "",
     item.actualJob ? "Actuals recorded" : stage === "completed" && hasCosts ? "Actuals pending" : "",
     reservationStatus(item), item.stockRecordedAt ? "Stock usage recorded" : ""].filter(Boolean);
   identity.replaceChildren(title, facts, ...(statuses.length ? [element("p", statuses.join(" · "))] : []));
+  if(reservesStock(item)){
+    for(const need of jobNeeds(item).filter(n=>n.availability!=="enough")){
+      identity.append(element("p",reservationWarning(need),"loss"));
+    }
+  }
   if (lastPaymentConfirmation?.id === item.id) {
     identity.append(element("p", lastPaymentConfirmation.message, "payment-confirmation"));
   }
@@ -2217,9 +2244,9 @@ byId("delete-quote-dialog").addEventListener("close", safely(async event => {
 }));
 
 function reservationStatus(item) {
-  if(!reservesStock(item)) return "";
+  if(!reservesStock(item)) return item.reservationsReleasedAt && !item.actualJob?"Reservations released":"";
   const needs=jobNeeds(item);
-  if(!needs.length) return "";
+  if(!needs.length) return item.reservationOverrides?.length?"No materials held":"";
   const issues=needs.filter(n=>n.availability!=="enough").length;
   return (item.pendingStock?"Materials held until actuals":"Materials reserved")+
     (issues?" · "+issues+" to check":"");
@@ -2235,13 +2262,117 @@ async function moveSavedQuote(id, next) {
   byId("saved-quotes").querySelector(`[data-quote-id="${CSS.escape(id)}"] .quote-primary`)?.focus();
 }
 
+function reservationWarning(need){
+  if(!need.item || !need.matchingUnit || need.position.unknown) return need.label+" · check material and unit";
+  const all=stockPosition(need.item,reservations());
+  const jobs=all.holds.length;
+  return need.label+" · "+(jobs>1?"Shared shortage across "+jobs+" jobs":"Shortage")+
+    " · "+all.shortage+" "+need.unit+" above confirmed stock";
+}
+
 function checkSavedQuoteMaterials(item, quote) {
-  const needs = jobNeeds(item,quote.lines);
-  byId("quote-materials-product").textContent = item.input.product;
-  byId("quote-materials-list").replaceChildren(...(needs.length
-    ? needs.map(materialNeedRow)
-    : [element("p", "This quote has no materials linked to the library.", "hint")]));
-  byId("quote-materials-dialog").showModal();
+  const dialog=byId("quote-materials-dialog");
+  const list=byId("quote-materials-list");
+  const error=byId("reservation-error");
+  const original=quoteMaterialNeeds(quote.lines,workspace.materials,reservations(),item.id);
+  const current=jobNeeds(item);
+  const fields=[];
+  error.textContent="";
+  byId("quote-materials-product").textContent=item.input.product;
+  list.replaceChildren();
+  for(const need of original){
+    const box=element("section");
+    list.append(box);
+    const hold=current.find(row=>row.id===need.id);
+    if(!need.matchingUnit || (hold && !hold.matchingUnit) || original.filter(row=>row.id===need.id).length>1){
+      box.append(materialNeedRow(hold??need));
+      if(!hold || !need.item || original.filter(row=>row.id===need.id).length>1) continue;
+      const label=element("label","Release this incompatible hold");
+      const field=element("input");
+      field.type="checkbox";
+      label.className="check-label";
+      label.prepend(field);
+      box.append(label);
+      fields.push({field,need,releaseOnly:true});
+      continue;
+    }
+    const label=element("label",need.label+" · reserve ("+need.unit+")");
+    const field=element("input");
+    const initial=hold?.required??"0";
+    Object.assign(field,{type:"number",min:"0",step:"any",required:true,value:initial});
+    fields.push({field,need,initial});
+    label.append(field);
+    const detail=element("p",null,"hint");
+    box.append(label,element("p","Quoted "+need.required+" · On hand "+
+      quantityRange(need.item.stock,need.item.stockUpper,need.item.stockPlus)+" "+need.unit,"hint"),detail);
+    const preview=()=>{
+      try{
+        const proposed={...item,reservationOverrides:[{id:need.id,unit:need.unit,amount:field.value}]};
+        const next=reservationNeeds(proposed,workspace.materials,reservations()).find(n=>n.id===need.id);
+        detail.textContent=next?materialNeedDetail(next):"No stock held";
+        detail.classList.toggle("loss",Boolean(next && next.availability!=="enough"));
+      }catch{detail.textContent="Enter a nonnegative quantity with up to nine decimal places."}
+    };
+    field.oninput=preview;
+    preview();
+    for(const other of need.position.holds){
+      box.append(element("p",[other.job.input.product,other.job.input.customer?.name,other.job.input.customer?.reference,
+        "holds "+other.amount+" "+other.unit].filter(Boolean).join(" · "),"hint"));
+    }
+  }
+  if(!original.length) list.append(element("p","This quote has no materials linked to the library.","hint"));
+  const save=byId("save-reservations");
+  const restore=byId("restore-reservations");
+  save.hidden=restore.hidden=!fields.length;
+  restore.onclick=()=>{
+    for(const {field,need,releaseOnly} of fields){
+      if(releaseOnly) field.checked=false;
+      else {field.value=need.required;field.oninput()}
+    }
+  };
+  save.onclick=async()=>{
+    if(!dialog.querySelector("form").reportValidity()) return;
+    save.disabled=true;
+    try{
+      if(!workspace.quotes.includes(item)) throw Error("This job changed. Close and reopen its materials.");
+      const overrides=new Map((item.reservationOverrides??[]).map(edit=>[edit.id,edit]));
+      for(const {field,need,initial,releaseOnly} of fields){
+        if(releaseOnly){
+          if(field.checked) overrides.set(need.id,{id:need.id,label:need.label,unit:need.unit,amount:"0"});
+          continue;
+        }
+        if(field.value===initial) continue;
+        if(field.value===need.required) overrides.delete(need.id);
+        else overrides.set(need.id,{id:need.id,label:need.label,unit:need.unit,amount:field.value});
+      }
+      const updated={...item,reservationOverrides:[...overrides.values()]};
+      reservationNeeds(updated,workspace.materials);
+      await persist({...workspace,quotes:workspace.quotes.map(job=>job===item?updated:job)},"Reservations updated. Stock on hand is unchanged.");
+      dialog.close();
+    }catch(issue){error.textContent=issue.message}
+    finally{save.disabled=false}
+  };
+  dialog.querySelector("form").onkeydown=event=>{
+    if(event.key==="Enter" && event.target.type==="number"){event.preventDefault();save.click()}
+  };
+  dialog.showModal();
+}
+
+async function cancelAcceptedJob(item){
+  if(!workspace.quotes.includes(item)) throw Error("Reopen the latest job before cancelling.");
+  const message="Cancel "+item.input.product+" and release its reservations? Stock on hand will not change. "+
+    (quotePayments(item).length?"Payments and receipts will be kept. No refund is issued. ":"")+
+    "The job will remain in Cancelled.";
+  if(!window.confirm(message)) return;
+  const updated=advanceQuoteWorkflow(item,"cancelled");
+  await persist({...workspace,quotes:workspace.quotes.map(job=>job===item?updated:job)},"Job cancelled. Reservations released.");
+}
+
+async function closeReservations(item){
+  if(!workspace.quotes.includes(item) || !item.pendingStock) throw Error("Reopen the latest job.");
+  if(!window.confirm("Release all remaining holds for "+item.input.product+" without deducting stock? You can still record actual usage later.")) return;
+  const updated={...item,pendingStock:false,reservationsReleasedAt:new Date().toISOString()};
+  await persist({...workspace,quotes:workspace.quotes.map(job=>job===item?updated:job)},"Reservations released. Stock on hand is unchanged.");
 }
 
 async function saveQuote(final) {
@@ -2289,7 +2420,7 @@ function openQuoteUsage(item, correcting = false) {
   quoteUsageId = item.id;
   const quote = calculateQuote(item.input);
   const recorded = Boolean(item.actualJob) && !correcting;
-  const needs = jobNeeds(item,quote.lines);
+  const needs = quoteMaterialNeeds(quote.lines,workspace.materials,reservations(),item.id);
   const tracked = quote.lines.some(line => line.material?.id);
   const lines = byId("quote-usage-lines");
   lines.replaceChildren(...quote.lines.map(line => {
@@ -2336,7 +2467,10 @@ function openQuoteUsage(item, correcting = false) {
   byId("cancel-quote-usage").textContent = recorded ? "Close" : "Cancel";
   byId("save-job-actuals").hidden = recorded;
   byId("edit-job-actuals").hidden = !recorded;
-  byId("use-actual-recipe").hidden = !recorded || Boolean(item.actualJob?.recipeUpdatedAt) || !savedRecipeFor(item);
+  clearRecipePreview();
+  const product=savedRecipeFor(item);
+  byId("use-actual-recipe").hidden=!recorded || !product ||
+    !applyActualsToRecipe(product.input,item.input,item.actualJob.amounts).changed;
   byId("quote-usage-error").hidden = true;
   updateJobActuals();
   const dialog = byId("quote-usage-dialog");
@@ -2344,8 +2478,9 @@ function openQuoteUsage(item, correcting = false) {
 }
 
 function savedRecipeFor(item) {
-  return workspace.products.find(product => product.id === item.input.recipeId) ??
-    workspace.products.find(product => product.input.product.toLowerCase() === item.input.product.toLowerCase());
+  if(item.input.recipeId) return workspace.products.find(product=>product.id===item.input.recipeId);
+  const matches=workspace.products.filter(product=>product.input.product.toLowerCase()===item.input.product.toLowerCase());
+  return matches.length===1?matches[0]:null;
 }
 
 function jobActualAmounts() {
@@ -2374,12 +2509,15 @@ function updateJobActuals() {
       field.closest("tr").querySelector(".actual-difference").textContent =
         displayActualQuantity(field.valueAsNumber - Number(line.totalUsage));
     });
-    const values = [["Quoted production cost", estimated.productionCents], ["Actual production cost", actual.productionCents],
-      ["Production cost difference",actual.productionCents-estimated.productionCents],
-      ["Order value less sales tax",result.revenue],
-      ["Seller shipping · "+result.shippingSource,result.shipping],["Fees · "+result.feeSource,result.fees],
-      ["Quoted profit",estimated.profitCents],["Profit using actual costs",result.profit],
-      ["Profit difference",result.profitDelta]];
+    const comparison=costComparison(result).map(({label,quoted,used,delta,unit})=>{
+      const time=unit==="minutes";
+      const format=time?value=>displayActualQuantity(value)+" min":formatMoney;
+      return [label,format(quoted),format(used),time?signedMinutes(delta):signedMoney(delta)];
+    });
+    byId("job-comparison").replaceChildren(element("h3","Cost and time review"),
+      insightTable("Cost and time review",["Measure","Quoted","Actual","Difference"],comparison),
+      element("p","Seller shipping · "+result.shippingSource+" · Selling fees · "+result.feeSource+". Labor includes owner time.","hint"));
+    const values=[["Order value less sales tax",result.revenue]];
     if(result.hourly!=null) values.push(["Owner earnings per hour",result.hourly]);
     if (reservesStock(item)) {
       const deduct=quoteUsageForm.elements.namedItem("deduct-stock").checked;
@@ -2411,6 +2549,7 @@ function updateJobActuals() {
       return row;
     }));
   } catch(issue) {
+    byId("job-comparison").replaceChildren();
     stockPreview.append(element("p",issue.message,"loss"));
     totals.replaceChildren();
   }
@@ -2461,27 +2600,64 @@ quoteUsageForm.addEventListener("submit", async event => {
   }
 });
 
-byId("use-actual-recipe").addEventListener("click", async () => {
-  const error = byId("quote-usage-error");
-  try {
-    const item = workspace.quotes.find(quote => quote.id === quoteUsageId);
-    const product = item && savedRecipeFor(item);
-    if (!item?.actualJob || !product) throw new Error("There is no saved recipe for this job.");
-    const { recipe, changed } = applyActualsToRecipe(product.input, item.input, item.actualJob.amounts);
-    if (!changed) throw new Error("No matching recipe quantities need updating.");
-    const updated = { ...item, actualJob: { ...item.actualJob, recipeUpdatedAt: new Date().toISOString() } };
-    const products = workspace.products.map(entry => entry.id === product.id
-      ? { ...entry, input: { ...entry.input, recipe } } : entry);
-    const quotes = workspace.quotes.map(quote => quote.id === item.id ? updated : quote);
-    await persist({ ...workspace, products, quotes }, `${changed} saved recipe quantities updated.`);
-    openQuoteUsage(updated);
-    error.hidden = false;
-    error.textContent = `${changed} saved recipe quantities updated for future quotes.`;
-  } catch (issue) {
-    error.hidden = false;
-    error.textContent = issue.message;
+let recipePreview=null;
+function clearRecipePreview(){
+  recipePreview=null;
+  byId("recipe-preview").hidden=true;
+  byId("recipe-changes").replaceChildren();
+}
+
+byId("cancel-recipe-changes").onclick=()=>{
+  clearRecipePreview();
+  byId("use-actual-recipe").focus();
+};
+byId("quote-usage-dialog").addEventListener("close",clearRecipePreview);
+byId("use-actual-recipe").onclick=()=>{
+  const job=workspace.quotes.find(q=>q.id===quoteUsageId);
+  const product=job && savedRecipeFor(job);
+  if(!job?.actualJob || !product) return;
+  const {recipe,changed}=applyActualsToRecipe(product.input,job.input,job.actualJob.amounts);
+  if(!changed) return;
+  const scopes={order:"Per order",batch:"Per batch",sellableUnit:"Per item",startedUnit:"Per piece started"};
+  const rows=[];
+  for(const [index,line] of recipe.entries()){
+    const old=product.input.recipe[index];
+    if(line===old) continue;
+    const unit=line.material?.unit || (["machine","labor","ownerLabor"].includes(line.category)?"min":"units");
+    rows.push([line.label||line.category,scopes[line.scope]||line.scope,old.usage+" "+unit,line.usage+" "+unit]);
   }
-});
+  recipePreview={job,product,recipe};
+  const panel=byId("recipe-preview");
+  byId("recipe-preview-heading").textContent="Recipe changes · "+product.input.product;
+  const changes=byId("recipe-changes");
+  changes.replaceChildren(element("p","Job totals are converted to the recipe’s units. Only these rows will change for future quotes. Rates and saved jobs stay unchanged.","hint"),
+    insightTable("Proposed recipe quantities",["Cost item","Basis","Current","Proposed"],rows));
+  if(recipe.some((line,i)=>product.input.recipe[i].cutArea && !line.cutArea)){
+    changes.append(element("p","Updated cut areas will use a fixed amount instead of the saved dimensions.","loss"));
+  }
+  panel.hidden=false;
+  byId("recipe-preview-heading").focus();
+  panel.scrollIntoView({block:"nearest"});
+};
+byId("apply-recipe-changes").onclick=async event=>{
+  if(!recipePreview) return;
+  const {job,product,recipe}=recipePreview;
+  const button=event.currentTarget;
+  const error=byId("quote-usage-error");
+  button.disabled=true;
+  try{
+    if(job.id!==quoteUsageId || !workspace.quotes.includes(job) || !workspace.products.includes(product))
+      throw Error("The job or recipe changed. Reopen job costs and preview the changes again.");
+    const products=workspace.products.map(p=>p===product?{...p,input:{...p.input,recipe}}:p);
+    await persist({...workspace,products},"Recipe updated for future quotes.");
+    openQuoteUsage(workspace.quotes.find(q=>q.id===job.id));
+    byId("job-actual-instructions").textContent="Recipe updated for future quotes. The original quote and recorded actuals are unchanged.";
+    byId("cancel-quote-usage").focus();
+  }catch(issue){
+    error.hidden=false;
+    error.textContent=issue.message;
+  }finally{button.disabled=false}
+};
 
 function validateCustomerDetails(customer) {
   if (customer?.expiration && customer.expiration < customer.issued) {
@@ -2575,7 +2751,7 @@ function renderCustomers() {
       const history = element("details", null, "customer-history");
       history.append(element("summary", "Quotes and receipts"), ...quotes.map(item => {
         const status = quoteStageLabels[quoteWorkflowStage(item)];
-        const actions = [action(item.final ? "Customer quote" : "Review draft", () =>
+        const actions = [jobLink(item,"View job"),action(item.final ? "Customer quote" : "Review draft", () =>
           item.final ? previewCustomerQuote(item.input, "customers-view", item.savedAt) : openSavedQuote(item)),
         action("Repeat order", () => repeatCustomerQuote(item, customer))];
         quotePayments(item).forEach((payment, index) => !payment.refund && actions.push(action(receiptLabel(payment, index), () =>
@@ -3347,6 +3523,8 @@ function validateWorkspaceRecords(data) {
   };
   data.quotes.forEach(item => {
     validateQuoteRecord(item.input);
+    if(item.reservationOverrides!=null) reservationNeeds(item,data.materials);
+    if(item.cancelledAt!=null && (!item.acceptedAt || item.completedAt || item.stockRecordedAt || !Number.isFinite(Date.parse(item.cancelledAt)))) throw Error("Invalid cancelled job.");
     if (item.schedule) planSchedule(item.schedule);
     validateQuotePhoto(item.paymentRequestPhoto);
     if (item.additionalShippingCents != null) orderPaymentTotal(item);
@@ -3361,33 +3539,101 @@ function validateWorkspaceRecords(data) {
   });
 }
 
-function setupTabList(container, tabs, panelId) {
-  container.setAttribute("role","tablist");
-  tabs.forEach((tab,i)=>{
-    const id=panelId(tab);
-    tab.id ||= id+"-tab";
-    tab.setAttribute("role","tab");
-    tab.setAttribute("aria-controls",id);
-    const selected=tab.getAttribute("aria-pressed")==="true";
-    tab.removeAttribute("aria-pressed");
-    tab.setAttribute("aria-selected",String(selected));
-    tab.tabIndex=selected?0:-1;
-    const panel=byId(id);
-    panel.setAttribute("role","tabpanel");
-    panel.setAttribute("aria-labelledby",tab.id);
-    tab.addEventListener("keydown",e=>{
-      const next={Home:0,End:tabs.length-1,ArrowRight:(i+1)%tabs.length,ArrowLeft:(i+tabs.length-1)%tabs.length}[e.key];
-      if(typeof next!=="number")return;
-      e.preventDefault();
-      tabs[next].click();
-      tabs[next].focus();
-    });
-  });
-}
 const viewTabs=[...document.querySelectorAll("[data-view]")];
-setupTabList(viewTabs[0].parentElement,viewTabs,t=>t.dataset.view);
-setupTabList(byId("forecast-tab").parentElement,[byId("forecast-tab"),byId("calendar-tab")],t=>t.id.replace("-tab","-panel"));
-viewTabs.forEach(button => button.addEventListener("click", () => showView(button.dataset.view)));
+const planLinks=[byId("forecast-tab"),byId("calendar-tab")];
+
+function markCurrent(link,active,value="page"){
+  if(active) link.setAttribute("aria-current",value);
+  else link.removeAttribute("aria-current");
+}
+
+function jobLink(item,label){
+  const link=element("a",label,"job-link");
+  link.href="/quotes/"+encodeURIComponent(item.id);
+  return link;
+}
+
+function navigatePath(path){
+  if(location.pathname!==path) history.pushState(null,"",path);
+  revealPath();
+}
+
+function revealPath(){
+  const path=location.pathname;
+  const job=path.startsWith("/quotes/");
+  const calendar=path==="/plan/calendar";
+  const view=job?"saved-view":calendar?"plan-view":
+    viewTabs.find(link=>link.pathname===path)?.dataset.view??"quote-view";
+  if(view==="plan-view") selectCalendar(calendar);
+  showView(view,true);
+}
+
+document.addEventListener("click",event=>{
+  const link=event.target.closest(".workspace-nav a, a.job-link");
+  if(!link || event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey ||
+    event.altKey || event.shiftKey || link.target || link.hasAttribute("download")) return;
+  event.preventDefault();
+  navigatePath(link.pathname);
+  if(link.classList.contains("job-link")) {
+    const heading=byId(link.pathname==="/today"?"today-heading":"saved-heading");
+    heading.tabIndex=-1;
+    heading.focus();
+    heading.scrollIntoView({block:"start"});
+  }
+});
+for(const links of [viewTabs,planLinks]){
+  links.forEach((link,i)=>link.addEventListener("keydown",event=>{
+    if(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const next={Home:0,End:links.length-1,ArrowRight:(i+1)%links.length,ArrowLeft:(i+links.length-1)%links.length}[event.key];
+    if(typeof next!=="number") return;
+    event.preventDefault();
+    links[next].focus();
+    links[next].click();
+  }));
+}
+window.addEventListener("popstate",revealPath);
+// In-app navigation keeps the editor mounted. Guard reloads and exits that destroy it.
+window.addEventListener("beforeunload",event=>{
+  try { if(!pendingRateForms.size && JSON.stringify(readQuote())===savedEditorState) return; }
+  catch { /* Incomplete fields are also unsaved work. */ }
+  event.preventDefault();
+  event.returnValue=true;
+});
+
+function renderJobDetail(list){
+  const detail=location.pathname.startsWith("/quotes/");
+  byId("saved-view").classList.toggle("job-detail",detail);
+  const heading=byId("saved-heading");
+  heading.textContent="Quotes and jobs";
+  if(!detail) return false;
+  let id;
+  try {id=decodeURIComponent(location.pathname.slice("/quotes/".length))} catch { /* invalid bookmark */ }
+  const item=workspace.quotes.find(job=>job.id===id);
+  const back=element("a","All quotes and jobs","job-link");
+  back.href="/quotes";
+  list.replaceChildren(back);
+  if(!item){
+    heading.textContent="Job not found";
+    list.append(element("p","This job is unavailable in this browser’s workspace."));
+    return true;
+  }
+  heading.textContent=item.input.product || "Untitled product";
+  const stage=quoteWorkflowStage(item);
+  const row=savedQuoteRow(item,stage,true);
+  const primary=row.querySelector(".actions button");
+  list.append(element("p","Next action · "+primary.textContent,"hint"),row);
+  if(["accepted","completed"].includes(stage)){
+    const schedule=item.schedule??scheduleDefaults(item);
+    const plan=planSchedule(schedule,readiness(item,schedule));
+    list.append(element("h2","Production schedule"),
+      element("p",plan.start?"Start by "+plan.start:"Start date not scheduled"));
+    for(const shipment of plan.shipments){
+      list.append(element("p",shipmentSummary(shipment)));
+    }
+  }else if(stage==="cancelled") list.append(element("p","Cancelled jobs have no active schedule or reservations. Payment history is retained.","hint"));
+  else list.append(element("p","Scheduling is available after acceptance.","hint"));
+  return true;
+}
 materialForm.addEventListener("submit", safely(async event => {
   event.preventDefault();
   if (pendingPhoto) return;
@@ -3631,7 +3877,7 @@ byId("generate-quote-included").addEventListener("click", () =>
   generateQuoteText("included", includedFromRecipe, "Add named work such as engraving or finishing, or add packaging to the recipe."));
 byId("back-from-customer").addEventListener("click", event => {
   const view = event.currentTarget.dataset.returnView;
-  showView(view);
+  showView(view,view==="saved-view" && location.pathname.startsWith("/quotes/"));
   if (quotePreviewTrigger?.isConnected && quotePreviewTrigger.closest("#" + view)) quotePreviewTrigger.focus();
   else document.querySelector('[data-view="' + view + '"]')?.focus();
   quotePreviewTrigger = null;
@@ -3808,8 +4054,7 @@ function selectCalendar(active) {
   byId("calendar-panel").hidden = !active;
   byId("new-plan").hidden = active;
   for(const [tab,selected] of [[byId("forecast-tab"),!active],[byId("calendar-tab"),active]]){
-    tab.setAttribute("aria-selected",String(selected));
-    tab.tabIndex=selected?0:-1;
+    markCurrent(tab,selected);
   }
   if (active) renderCalendar();
 }
@@ -3865,6 +4110,22 @@ function dateInput(label, key, value) {
   return field;
 }
 
+function shipmentSummary(row){
+  return [row.label,row.status || "pending",row.due && (row.ship?"Ship by ":"Estimated ship by ")+row.due,
+    row.delivery && "Deliver by "+row.delivery,row.shippedDate && "Shipped "+row.shippedDate,
+    row.carrier,row.tracking && "Tracking "+row.tracking].filter(Boolean).join(" · ");
+}
+
+function shipmentField(label,key,shipment){
+  const field=element("label",label);
+  const input=element("input");
+  input.dataset.shippingField=key;
+  input.maxLength=160;
+  input.value=shipment[key]??"";
+  field.append(input);
+  return field;
+}
+
 function editSchedule(item) {
   scheduledJob = item;
   const schedule = item.schedule ?? scheduleDefaults(item);
@@ -3874,11 +4135,25 @@ function editSchedule(item) {
     const group = element("fieldset", null, "schedule-group");
     const progress = element("label", "Shipment status");
     const status = element("select");
-    status.append(new Option("Pending", "pending"), new Option("Shipped", "shipped"), new Option("Delivered", "delivered"));
+    status.append(new Option("Pending", "pending"), new Option("Packed","packed"), new Option("Shipped", "shipped"), new Option("Delivered", "delivered"));
     status.value = shipment.status || "pending";
     progress.append(status);
+    const sent=dateInput("Shipped date","shippedDate",shipment.shippedDate);
+    const date=sent.querySelector("input");
+    date.max=quoteDate();
+    const syncDate=()=>{
+      sent.hidden=!(status.value==="shipped" || status.value==="delivered");
+      date.disabled=sent.hidden;
+    };
+    syncDate();
+    status.onchange=()=>{
+      syncDate();
+      if(!sent.hidden && !date.value && !["shipped","delivered"].includes(shipment.status)) date.value=quoteDate();
+      previewSchedule();
+    };
     group.append(element("legend", shipment.label), dateInput("Deliver by", "delivery", shipment.delivery),
-      dateInput("Ship by override", "ship", shipment.ship), progress);
+      dateInput("Ship by override", "ship", shipment.ship), progress, sent,
+      shipmentField("Carrier","carrier",shipment),shipmentField("Tracking number","tracking",shipment));
     return group;
   }));
   for (const name of ["transit", "buffer", "session", "start", "artwork", "artDate", "materialDate", "depositDate", ...Object.keys(hourLabels)]) {
@@ -3905,6 +4180,9 @@ function scheduleFromForm() {
   schedule.shipments = Array.from(byId("shipment-dates").children, group => ({
     label: group.querySelector("legend").textContent,
     status: group.querySelector("select").value,
+    carrier: group.querySelector('[data-shipping-field="carrier"]').value.trim(),
+    tracking: group.querySelector('[data-shipping-field="tracking"]').value.trim(),
+    shippedDate: group.querySelector('[data-deadline="shippedDate"]:enabled')?.value || "",
     delivery: group.querySelector('[data-deadline="delivery"]').value,
     ship: group.querySelector('[data-deadline="ship"]').value,
   }));
@@ -3936,12 +4214,6 @@ function previewSchedule() {
   }
 }
 
-function goToScheduledJob(item) {
-  for (const id of ["saved-quote-stage", "saved-quote-payment", "saved-quote-actuals", "saved-quote-search"]) byId(id).value = "";
-  renderSavedQuotes();
-  showView("saved-view");
-  byId("saved-quotes").querySelector('[data-quote-id="' + CSS.escape(item.id) + '"] .saved-quote-title')?.focus();
-}
 
 byId("calendar-filter").onchange=renderCalendar;
 function renderCalendar() {
@@ -3960,7 +4232,7 @@ function renderCalendar() {
     const blockers=readiness(item,schedule);
     const plan=planSchedule(schedule,blockers);
     const summaryWeek=triage(today,stage,schedule,plan,blockers);
-    const link=text=>action(item.input.product+" · "+text,()=>goToScheduledJob(item));
+    const link=text=>jobLink(item,item.input.product+" · "+text);
     if(summaryWeek.start) groups["Start this week"].push(link(summaryWeek.start));
     for(const s of summaryWeek.shipments) groups["Ship this week"].push(link(s.label+" · "+s.due));
     if(summaryWeek.blocked.length) groups.Blocked.push(link(summaryWeek.blocked.join(" · ")));
@@ -3972,22 +4244,22 @@ function renderCalendar() {
     }
     for (const shipment of plan.shipments) {
       const suffix = plan.shipments.length > 1 ? " · " + shipment.label : "";
+      if (shipment.shippedDate) events.push({day:shipment.shippedDate,label:"Shipped"+suffix,item});
       if (shipment.status === "delivered") continue;
       if (shipment.delivery) events.push({ day: shipment.delivery, label: "Deliver" + suffix, item });
       else notes.push(shipment.label + " · awaiting delivery date");
       if (shipment.status === "shipped") continue;
-      if (shipment.due) events.push({ day: shipment.due, label: "Ship" + suffix, item });
+      if (shipment.due) events.push({ day: shipment.due, label: (shipment.status==="packed"?"Ship (packed)":"Ship") + suffix, item });
       if (shipment.due && shipment.due < today) notes.push("Ship date passed" + suffix);
     }
     if(history ? stage!=="completed" : !summaryWeek.inQueue) continue;
     const due=dueWork(stage,schedule,plan,today);
     if((queue==="start"&&!due.start)||(queue==="ship"&&!due.shipments.length)) continue;
-    const dates = plan.shipments.map(row => row.status && row.status !== "pending" ? row.label + " · " + row.status :
-      row.due && row.label + (row.ship ? " ships by " : " estimated ship by ") + row.due).filter(Boolean);
+    const dates = plan.shipments.map(shipmentSummary);
     const summary = [quoteStageLabels[stage], item.input.customer?.name, plan.start && "Start by " + plan.start, ...dates].filter(Boolean);
     const row = record(item.input.product, summary.join(" · "), [
       action(item.schedule ? "Edit schedule" : "Set schedule", () => editSchedule(item)),
-      action("View job", () => goToScheduledJob(item)),
+      jobLink(item,"View job"),
     ]);
     if (stage === "accepted") notes.push(...plan.warnings);
     if (notes.length) row.querySelector(".record-identity > div").append(element("p", notes.join(" · "), "loss"));
@@ -4009,7 +4281,7 @@ function renderCalendar() {
     if (day === today) cell.setAttribute("aria-current", "date");
     cell.append(element("strong", String(Number(day.slice(-2)))));
     for (const event of events.filter(entry => entry.day === day)) {
-      const button = action(event.label + " · " + event.item.input.product, () => goToScheduledJob(event.item));
+      const button = jobLink(event.item,event.label + " · " + event.item.input.product);
       button.setAttribute("aria-label", day + " " + button.textContent);
       cell.append(button);
     }
@@ -4019,7 +4291,7 @@ function renderCalendar() {
   agenda.replaceChildren();
   for (const event of events.filter(entry => entry.day < shiftDay(today, 7))) {
     const label = (event.day < today ? "Overdue · " : "") + event.day + " · " + event.label + " · " + event.item.input.product;
-    agenda.append(action(label, () => goToScheduledJob(event.item)));
+    agenda.append(jobLink(event.item,label));
   }
   if (!agenda.childElementCount) agenda.append(element("p", "No upcoming or overdue dates.", "hint"));
   const capacity = byId("calendar-capacity");
@@ -4056,8 +4328,6 @@ for (const [key, label] of [["shop", "Shop workdays"], ["pickup", "Carrier picku
   });
   byId("schedule-days").append(group);
 }
-byId("forecast-tab").addEventListener("click", () => selectCalendar(false));
-byId("calendar-tab").addEventListener("click", () => selectCalendar(true));
 byId("calendar-today").addEventListener("click", () => {
   calendarMonth = quoteDate().slice(0, 7) + "-01";
   renderCalendar();
@@ -4156,8 +4426,8 @@ function renderBooks() {
     if(row.id) buttons.push(action(!review?"Details":row.reports?"Confirm payment details":"Verify payment",()=>editBook(row)));
     else buttons.push(action("Record payment",()=>requestQuotePayment(job)));
     if(row.id && review && !row.date) buttons.push(element("span","Missing date","loss"));
-    if(!row.id) buttons.push(action("Confirm unpaid",()=>persist({...workspace,quotes:workspace.quotes.map(q=>q===job?{...q,unpaidConfirmed:true}:q)},"Unpaid status confirmed.")));
-    if(job) buttons.push(action("Open job",()=>goToScheduledJob(job)));
+    if(!row.id) buttons.push(reviewUnpaid(job));
+    if(job) buttons.push(jobLink(job,"Open job"));
     if(row.kind==="Payment") buttons.push(action("Receipt",()=>openReceipt(job,row.index,"books-view")));
     for(const f of row.files) buttons.push(action(f.name,async()=>download(f.name,"application/octet-stream",await documentBytes(f.id))));
     const stock=workspace.materials.filter(m=>materialSources(m).some(s=>row.kind==="Purchase"&&orderId(s)&&orderId(s)===orderId(row)));
@@ -4191,8 +4461,8 @@ function editBook(row={}) {
   if(row.reports) info.append(element("p","Enter the final invoice total including supplier fees. Check any missing charges against the original. Leave payment date empty until paid."));
   if(row.pendingEvidence) info.append(element("p","Last confirmed · "+formatMoney(row.cents)+" · "+(row.paid||"Unpaid")+". Changing financial details clears the statement match."));
   for(const prior of row.history||[]) info.append(element("p","Previous amount · "+formatMoney(prior.cents)+" · "+(prior.paid||"Unpaid")));
-  const jobs=workspace.quotes.filter(q=>["accepted","completed"].includes(quoteWorkflowStage(q)));
-  choices(fields.job,"No linked job",jobs.map(q=>[[q.input.product,q.input.customer?.name,q.savedAt?.slice(0,10),formatMoney(balanceAfter(orderPaymentTotal(q),quotePayments(q)))+" due"].filter(Boolean).join(" · "),q.id]));
+  const jobs=workspace.quotes.filter(q=>["accepted","completed","cancelled"].includes(quoteWorkflowStage(q)));
+  choices(fields.job,"No linked job",jobs.map(q=>[[q.input.product,q.input.customer?.name,q.savedAt?.slice(0,10),q.cancelledAt?"Cancelled":formatMoney(balanceAfter(orderPaymentTotal(q),quotePayments(q)))+" due"].filter(Boolean).join(" · "),q.id]));
   const defaults=row.id?row:{date:quoteDate(),paid:quoteDate(),kind:"Expense",category:"Other"};
   for(const key of ["kind","job","date","paid","category","vendor","order","account","cents","tax","fee"]){
     const f=fields.namedItem(key);
@@ -4346,8 +4616,10 @@ function jobPaymentsDue(item,today){
   const upfront=item.input.depositTerms?
     depositSplit(calculateQuote(item.input).customerTotalCents,item.input.depositTerms).upfront:0;
   const localDay=value=>value && Number.isFinite(Date.parse(value))?quoteDate(new Date(value)):"";
-  return {balance,...paymentPriority(stage,balance,upfront-(total-balance),
-    localDay(item.acceptedAt),localDay(item.completedAt||item.stockRecordedAt),today)};
+  const accepted=localDay(item.acceptedAt), completed=localDay(item.completedAt);
+  const priority=paymentPriority(stage,balance,upfront-(total-balance),accepted,completed,today);
+  const deposit=Boolean(priority.overdue && !(stage==="completed" && completed && completed<today));
+  return {balance,...priority,deposit,deadline:priority.overdue?(deposit?accepted:completed):""};
 }
 
 function dashboardRegister(metric,today){
@@ -4375,6 +4647,78 @@ function dashboardSchedule(filter){
   byId("calendar-filter").focus();
   byId("calendar-filter").scrollIntoView({block:"center"});
 }
+
+function reviewUnpaid(item){
+  return action("Confirm unpaid",()=>persist({...workspace,
+    quotes:workspace.quotes.map(q=>q.id===item.id?{...q,unpaidConfirmed:true}:q)
+  },"Unpaid status confirmed."));
+}
+
+function todayRow(task){
+  const {kind,item,row,shipment,date}=task;
+  const buttons=[];
+  const details=[];
+  let title;
+  if(kind==="review"){
+    title=[row.kind,row.vendor,row.order,row.id && formatMoney(row.cents)].filter(Boolean).join(" · ");
+    details.push(row.paid||row.date,row.issue||row.category);
+    if(row.id) buttons.push(action("Review entry",()=>editBook(row)));
+    else {
+      details.push(formatMoney(orderPaymentTotal(item))+" without a recorded payment");
+      buttons.push(action("Record payment",()=>requestQuotePayment(item)),reviewUnpaid(item));
+    }
+  }else{
+    details.push(date);
+    if(kind==="payment"){
+      title=(task.deposit?"Deposit overdue":"Balance overdue")+" · "+formatMoney(task.amount);
+      buttons.push(action("Record payment",()=>{
+        requestQuotePayment(item);
+        quotePaymentForm.elements.namedItem("amount").value=(task.amount/100).toFixed(2);
+        previewQuotePayment();
+      }));
+    }else{
+      title=kind==="start"?"Start production":"Ship · "+shipment.label;
+      if(shipment?.status==="packed") details.push("Packed");
+      if(shipment && !shipment.ship) details.push("Estimated ship date");
+      buttons.push(action("Edit schedule",()=>editSchedule(item)));
+    }
+  }
+  if(item){
+    details.push(item.input.product,item.input.customer?.name,item.input.customer?.reference);
+    buttons.push(jobLink(item,"Open job"));
+  }
+  const entry=record(title,details.filter(Boolean).join(" · "),buttons);
+  entry.dataset.task=kind;
+  return entry;
+}
+
+function renderToday(){
+  const now=new Date(), today=quoteDate(now);
+  const date=byId("today-date");
+  date.dateTime=today;
+  date.textContent=now.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"});
+  const jobs=workspace.quotes.map(item=>({item,stage:quoteWorkflowStage(item),payment:jobPaymentsDue(item,today)}));
+  const queue=dailyQueue(today,jobs,registerRows().filter(needsReview));
+  const filter=byId("today-filter").value;
+  const tasks=queue.filter(t=>!filter||t.kind===filter);
+  const list=byId("today-list");
+  list.replaceChildren();
+  byId("today-count").textContent=tasks.length+" of "+queue.length+" tasks";
+  if(!tasks.length) list.append(element("p",filter?"No matching tasks.":"No pending tasks in this period."));
+  for(const [name,match] of [
+    ["Overdue",t=>t.date && t.date<today],
+    ["Due today",t=>t.date===today],
+    ["Coming up",t=>t.date>today],
+    ["Bookkeeping review",t=>t.kind==="review"]
+  ]){
+    const rows=tasks.filter(match);
+    if(!rows.length) continue;
+    const section=element("section");
+    section.append(element("h2",name+" ("+rows.length+")"),...rows.map(todayRow));
+    list.append(section);
+  }
+}
+byId("today-filter").onchange=renderToday;
 
 function renderDashboard(){
   renderInsights();
@@ -4463,6 +4807,7 @@ byId("dashboard-payment").onclick=()=>{
 };
 
 function refreshDashboardDay(){
+  if(!byId("today-view").hidden && byId("today-date").dateTime!==quoteDate()) renderToday();
   if(!byId("dashboard-view").hidden && byId("dashboard-date").dateTime!==quoteDate()) renderDashboard();
 }
 document.addEventListener("visibilitychange",refreshDashboardDay);
@@ -4843,7 +5188,7 @@ function insightJob(row){
   details.append(element("h3","Price a repeat order"),pricingPanel(row),
     element("p","Uses this job’s quantities, original rates, fee terms, setup, discount and quoted shipping charge, with the seller shipping cost shown above. Later shipping charges and customer details are excluded. Review rates before reusing.","hint"));
   const controls=element("div",null,"actions");
-  controls.append(action("View job costs",()=>openQuoteUsage(job)),action("Open job",()=>goToScheduledJob(job)));
+  controls.append(action("View job costs",()=>openQuoteUsage(job)),jobLink(job,"Open job"));
   details.append(controls);
   return details;
 }
@@ -4863,7 +5208,7 @@ function renderInsights(){
     for(const job of pending){
       const canRecord=job.input.recipe.length>0;
       details.append(record(job.input.product,[job.input.customer?.name,completionDate(job),!canRecord&&"No production recipe"].filter(Boolean).join(" · "),
-        [canRecord?action("Record actuals",()=>openQuoteUsage(job)):action("Open job",()=>goToScheduledJob(job))]));
+        [canRecord?action("Record actuals",()=>openQuoteUsage(job)):jobLink(job,"Open job")]));
     }
     missing.append(details);
   }
@@ -4916,3 +5261,4 @@ byId("insight-export").onclick=safely(()=>{
 
 renderWorkspace();
 updatePlan();
+revealPath();
