@@ -18,7 +18,7 @@ body { margin: 0; }
 main { padding-block: clamp(16px, 3vw, 30px); }
 .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 26px; }
 h1, h2, p { margin: 0; }
-h1 { font: 500 clamp(2.5rem, 6vw, 4.1rem)/1.05 Georgia, serif; letter-spacing: -.045em; }
+h1 { font: 500 clamp(1.85rem, 3vw, 2.6rem)/1.05 Georgia, serif; letter-spacing: -.045em; }
 .page-heading p { margin-top: 10px; color: var(--muted); }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); gap: 22px; align-items: start; }
 .editor { display: grid; gap: 18px; min-width: 0; }
@@ -312,7 +312,6 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 
 @media screen {
   main {padding-block:16px}
-  .panel > h1, .page-heading h1 {font-size:clamp(1.85rem,3vw,2.6rem)}
   .page-heading {margin-bottom:16px}
   .workspace-nav {align-items:stretch;gap:6px}
   .workspace-nav button {padding:9px 12px}
@@ -348,3 +347,11 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after {scroll-behavior:auto!important;transition:none!important;animation:none!important}
 }
+#book-review-count {margin-top:10px}
+#book-review-count[aria-pressed=true] {background:#30392d;color:white}
+#book-form .review-field {border-color:var(--accent);background:#fff5e8}
+#calendar-triage {align-items:start}
+#calendar-triage section {padding:12px;background:#eeede5;border-radius:8px}
+#calendar-triage h3 {margin:0;font-size:1rem}
+#calendar-triage button {display:block;width:100%;text-align:left;margin-top:8px;overflow-wrap:anywhere}
+.selling-total {display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;padding:12px;background:#eeede5;border-radius:8px;font-weight:650}

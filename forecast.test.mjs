@@ -25,3 +25,18 @@ test("a quoted shipping expense does not get counted twice",()=>{
  assert.equal(result.overview.operating,26500);
  assert.match(result.warnings[0],/No extra expense/);
 });
+test("shared field survives reopen and excluded expenses stay out of the statement",()=>{
+ const legacy=monthly(plan);
+ const reopened=JSON.parse(JSON.stringify({...plan,costs:[]}));
+ assert.deepEqual(monthly(reopened),legacy);
+ const result=monthly({...reopened,costs:[
+  {name:"Web only",amount:701,basis:"channel",target:"Web"},
+  {name:"Already quoted",amount:200,basis:"Shared",included:true}
+ ]});
+ assert.equal(result.sellingCostTotal,1201);
+ assert.equal(result.allocations.reduce((sum,[,v])=>sum+v,0),1201);
+ assert.ok(!result.statement.some(([label])=>label==="Already quoted"));
+ assert.equal(result.overview.cash,legacy.overview.cash-701);
+ const empty=monthly({...plan,orders:[]});
+ assert.deepEqual(empty.allocations,[["Shared selling costs · Unassigned",500]]);
+});

@@ -44,13 +44,13 @@ export function monthly(plan) {
   const unpaid = (categories.get("ownerLabor") ?? 0) + adminCost;
   const cash = operating + unpaid - savings - reserve;
   if (!Number.isSafeInteger(cash)) throw new RangeError("Monthly cash exceeds the supported range.");
-  return { allocations, warnings, groups, volume, contributions, productionDetail, overview: { revenue, operating, cash, ownerHours: owner / 60 + plan.admin, adminCost }, hours: [["Paid production hours", labor / 60], ["Owner production hours", owner / 60], ["Machine hours", machine / 60], ["Owner admin hours", plan.admin]],
+  return { sellingCostTotal:plan.marketing+extra, allocations, warnings, groups, volume, contributions, productionDetail, overview: { revenue, operating, cash, ownerHours: owner / 60 + plan.admin, adminCost }, hours: [["Paid production hours", labor / 60], ["Owner production hours", owner / 60], ["Machine hours", machine / 60], ["Owner admin hours", plan.admin]],
     statement: [["Revenue", revenue],
       ...Object.entries({ material: "Materials", packaging: "Packaging", machine: "Machine cost",
         labor: "Paid production labor", ownerLabor: "Imputed owner production labor" }).map(([id, label]) => [label, categories.get(id) ?? 0]),
       ["Production COGS", production], ["Gross profit", gross],
       ["Fees and seller-paid shipping", selling], ["Shared selling costs", plan.marketing],
-      ...(plan.costs||[]).map(c=>[c.name,c.amount]),
+      ...(plan.costs||[]).filter(c=>!c.included).map(c=>[c.name,c.amount]),
       ["Contribution after selling costs", contribution], ["Overhead", plan.overhead], ["Imputed owner admin labor", adminCost],
       ["Operating profit", operating], ["Add back unpaid owner labor", unpaid],
       [`Savings (${percent.format(plan.savings / 10000)} of revenue)`, savings],

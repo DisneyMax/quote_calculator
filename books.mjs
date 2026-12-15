@@ -36,7 +36,8 @@ export function mergeOrder(old, source, file, estimate) {
     merged.subtotal-(merged.discount||0)+(merged.shipping||0)+(merged.tax||0)+(merged.fee||0)!==merged.total)
     conflicts.push("invoice breakdown");
   if(old && charges.total!=null && row.cents!==charges.total) conflicts.push("invoice amount");
-  return {...row,charges:merged,review:true,matched:false,files:[...row.files,file],
+  const confirmed=old?.review===false;
+  return {...row,charges:merged,review:!confirmed,pendingEvidence:confirmed,matched:confirmed&&!!old.matched,files:[...row.files,file],
     reports:[...(row.reports||[]),{document,charges}],issue:conflicts.length?"Check conflicting "+conflicts.join(", "):
       merged.total==null?"Verify missing invoice total and payment evidence":"Confirm charges and payment evidence"};
 }
@@ -48,6 +49,21 @@ export function paymentRows(job) {
     category:p.book?.category || (p.cents<0?"Refunds":"Sales"),review:!p.book,
     tax:p.book?.tax??0,fee:p.book?.fee??0,matched:!!p.book?.matched,files:p.book?.files??[]
   }));
+}
+
+export function needsReview(row) {
+  return Boolean(row.review || row.pendingEvidence);
+}
+
+export function confirmPurchase(previous, entry) {
+  const next={...entry,review:false,pendingEvidence:false};
+  if(previous?.review===false && ["paid","cents","fee","tax","account"].some(k=>(previous[k]||0)!==(entry[k]||0))){
+    const {paid,cents,fee,tax,account,matched}=previous;
+    next.history=[...(previous.history||[]),{paid,cents,fee,tax,account,matched}];
+    next.matched=false;
+  }
+  if(!next.paid) next.matched=false;
+  return next;
 }
 
 export function cash(row) {
@@ -97,24 +113,64 @@ export async function documentBytes(id) {
   if(!bytes || await digest(bytes)!==id) throw Error("Missing or damaged supporting document.");
   return bytes;
 }
-function ids(data) {
-  return new Set([...data.transactions,...data.quotes.flatMap(paymentRows)].flatMap(row=>row.files.map(f=>f.id)));
+function references(data) {
+  const refs=new Map();
+  for(const row of [...data.transactions,...data.quotes.flatMap(paymentRows)]){
+    for(const file of row.files){
+      const description=[file.name,row.vendor,row.order,row.job].filter(Boolean).join(" · ");
+      refs.set(file.id,description);
+    }
+  }
+  return refs;
+}
+
+export function restoreSummary(before,incoming,after){
+  function counts(data){
+    return {
+      jobs:data.quotes.length,
+      payments:data.quotes.flatMap(paymentRows).filter(p=>p.kind==="Payment").length,
+      refunds:data.quotes.flatMap(paymentRows).filter(p=>p.kind==="Customer refund").length,
+      "stock movements":data.materials.reduce((sum,m)=>sum+(m.movements?.length||0),0),
+      attachments:references(data).size
+    };
+  }
+  const initial=counts(before), totals=counts(after);
+  return Object.entries(counts(incoming)).map(([label,count])=>{
+    const added=totals[label]-initial[label];
+    return label+" · "+added+" restored, "+(count-added)+" skipped";
+  }).join(" | ");
 }
 export async function bundle(data) {
   const documents={};
-  for(const id of ids(data)){
-    const bytes=new Uint8Array(await documentBytes(id));
+  for(const [id,name] of references(data)){
+    let bytes;
+    try { bytes=new Uint8Array(await documentBytes(id)); }
+    catch {throw Error("Cannot export missing or damaged file · "+name)}
     let binary="";
     for(let i=0;i<bytes.length;i+=16384) binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
     documents[id]=btoa(binary);
   }
   return {...data,documents};
 }
-export async function restoreDocuments(data,documents) {
-  for(const id of ids(data)){
-    const bytes=Uint8Array.from(atob(documents?.[id]||""),v=>v.charCodeAt(0)).buffer;
-    if(await digest(bytes)!==id) throw Error("Missing or damaged document in backup.");
-    await storage(id,bytes);
-    await documentBytes(id);
+export async function verifyDocuments(data,documents){
+  const checked=new Map();
+  for(const [id,name] of references(data)){
+    if(!documents?.[id]) throw Error("Missing attachment · "+name);
+    let bytes;
+    try {bytes=Uint8Array.from(atob(documents[id]),v=>v.charCodeAt(0)).buffer}
+    catch {throw Error("Unreadable attachment · "+name)}
+    if(!bytes.byteLength || await digest(bytes)!==id) throw Error("Damaged attachment · "+name);
+    checked.set(id,{bytes,name});
+  }
+  return checked;
+}
+
+export async function restoreDocuments(data,documents){
+  const checked=await verifyDocuments(data,documents);
+  for(const [id,{bytes,name}] of checked){
+    try {
+      await storage(id,bytes);
+      await documentBytes(id);
+    }catch{ throw Error("Could not restore attachment · "+name) }
   }
 }

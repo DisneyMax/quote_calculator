@@ -351,7 +351,7 @@
       </details>
     </section>
     <section id="books-view" class="panel" hidden aria-labelledby="books-heading">
-      <div class="panel-heading"><h2 id="books-heading">Bookkeeping</h2><button id="book-add" class="primary primary-action">Record transaction</button></div>
+      <div class="panel-heading"><h1 id="books-heading">Bookkeeping</h1><button id="book-add" class="primary primary-action">Record transaction</button></div>
       <p>Record payments on the job. Only reviewed, paid entries affect cash. Refunds reopen the job balance.</p>
       <form id="book-filters" class="book-fields">
         <label>View<select name="view"><option>Register</option><option>Needs review</option><option>Month-end review</option></select></label>
@@ -361,6 +361,7 @@
         <button type="reset">Clear filters</button>
       </form>
       <p id="book-summary" role="status"></p>
+      <button id="book-review-count" aria-controls="book-rows">Needs review</button>
       <div id="statement" hidden><label>Statement net change ($)<input id="statement-net" type="number" step="0.01"></label><p id="statement-gap" role="status"></p></div>
       <div class="actions"><button id="book-csv">Export register CSV</button><button id="category-csv">Export category totals CSV</button></div>
       <p role="status" id="book-feedback"></p><div id="book-rows"></div>
@@ -377,6 +378,7 @@
           <label>Additional processing fee ($)<input type="number" name="fee" min="0" step=".01"></label>
           <label>Account or method<input name="account"></label><label>Supporting documents<input type="file" name="files" multiple></label>
         </div>
+        <label id="book-unpaid" hidden><input type="checkbox" name="unpaid"> Confirm invoice is unpaid</label>
         <label><input type="checkbox" name="matched"> Matched to statement</label>
         <p id="book-error" role="alert"></p>
         <div class="actions"><button class="primary primary-action">Confirm transaction</button><button type="button" id="book-cancel">Cancel</button></div>
@@ -420,13 +422,17 @@
         <details class="secondary-actions" open>
           <summary>Additional selling costs</summary>
           <p>Allocate by order count across all orders, a channel or a product. Quote fees and seller-paid shipping are already included. Enter each additional expense once.</p>
+          <div class="book-fields">
+            <label>Shared selling costs ($)<input id="marketing" type="number" min="0" step="0.01" value="0" required aria-describedby="shared-basis"></label>
+            <p class="hint" id="shared-basis">Across all orders, weighted by order count. Include only amounts you haven’t entered below.</p>
+          </div>
           <div id="plan-costs"></div><button id="add-selling" type="button">Add selling cost</button>
+          <p class="selling-total">Total additional selling costs <output id="selling-total">$0.00</output></p>
         </details>
         <details class="secondary-actions" open>
           <summary>Monthly costs and reserves</summary>
           <div class="fields">
             <label>Other overhead ($)<input id="overhead" type="number" min="0" step="0.01" value="0" required></label>
-            <label>Shared selling costs ($)<input id="marketing" type="number" min="0" step="0.01" value="0" required></label>
             <label>Owner admin hours per month<input id="admin" type="number" min="0" step="any" value="0" required></label>
             <label>Owner admin rate ($/hour)<input id="admin-rate" type="number" min="0" step="0.01" value="0" required></label>
             <div class="hint">Owner admin cost <output id="plan-admin-cost"></output></div>
@@ -441,6 +447,7 @@
       </div>
       <section id="calendar-panel" hidden>
         <div class="panel-heading"><h2>Production calendar</h2><button id="calendar-today">Today</button></div>
+        <div class="book-fields" id="calendar-triage"></div>
         <div class="actions"><button id="prev-month" aria-label="Previous month">←</button><strong id="calendar-month" aria-live="polite"></strong><button id="next-month" aria-label="Next month">→</button></div>
         <div id="month-grid"></div>
         <h3>Next 7 days and overdue</h3><div id="calendar-agenda"></div>
@@ -451,7 +458,7 @@
           <button id="save-capacity">Save capacity</button>
         </div>
         <div id="calendar-capacity"></div>
-        <h3>Job schedules</h3><div id="calendar-jobs"></div>
+        <div class="panel-heading"><h3>Job schedules</h3><label>Show<select id="calendar-filter"><option value="active">Active jobs and pending shipping</option><option value="history">Completed history</option></select></label></div><div id="calendar-jobs"></div>
         <p id="calendar-status" role="status"></p>
       </section>
     </section>
