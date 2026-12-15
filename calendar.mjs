@@ -38,7 +38,14 @@ export function validateSchedule(s) {
     if (s[key] !== null && (!Number.isFinite(s[key]) || s[key] < 0 || s[key] > 10000)) throw new Error("Check the production hours.");
   }
   if (!Array.isArray(s.shipments) || !s.shipments.length) throw new Error("Add a shipment.");
-  for (const day of [s.start, s.artDate, s.materialDate, s.depositDate, ...s.shipments.flatMap(row => [row.delivery, row.ship])]) {
+  for (const row of s.shipments) {
+    if (!["pending","packed","shipped","delivered"].includes(row.status ?? "pending")) throw Error("Invalid shipment status.");
+    for (const key of ["carrier","tracking"]) {
+      if (row[key]!=null && (typeof row[key]!=="string" || row[key].length>160)) throw Error("Check shipment details.");
+    }
+    if (row.shippedDate && !["shipped","delivered"].includes(row.status)) throw Error("A shipped date requires a shipped or delivered status.");
+  }
+  for (const day of [s.start, s.artDate, s.materialDate, s.depositDate, ...s.shipments.flatMap(row => [row.delivery, row.ship, row.shippedDate])]) {
     if (day && (!/^\d{4}-\d{2}-\d{2}$/.test(day) || shiftDay(day, 0) !== day)) throw new Error("Invalid schedule date.");
   }
 }
@@ -113,7 +120,7 @@ export function triage(today,stage,schedule,plan,blockers=[]) {
   const active=stage==="accepted";
   const pending=plan.shipments.filter(s=>s.due && !["shipped","delivered"].includes(s.status));
   return {
-    inQueue:active || pending.length>0,
+    inQueue:active || pending.length>0 || plan.shipments.some(s=>s.status==="packed"),
     start:active && !schedule.started && thisWeek(plan.start) ? plan.start : "",
     shipments:pending.filter(s=>thisWeek(s.due)),
     blocked:active ? blockers.filter(([,date])=>!date || !plan.start || date>plan.start || date<=today)
@@ -126,4 +133,25 @@ export function dueWork(stage,schedule,plan,today){
   const start=stage==="accepted"&&!schedule.started&&plan.start&&plan.start<=today?plan.start:"";
   const shipments=plan.shipments.filter(s=>s.due && s.due<=today && !["delivered","shipped"].includes(s.status));
   return {start,shipments};
+}
+
+// Seven local calendar dates including today, plus unresolved earlier deadlines.
+export function dailyQueue(today, jobs, reviews) {
+  const through = shiftDay(today, 6);
+  const tasks = [];
+  for (const {item, stage, payment} of jobs) {
+    if (!["accepted", "completed"].includes(stage)) continue;
+    if (payment.overdue > 0 && payment.deadline && payment.deadline < today) {
+      tasks.push({item, kind:"payment", date:payment.deadline, amount:payment.overdue, deposit:payment.deposit});
+    }
+    if (!item.schedule) continue;
+    const work = dueWork(stage, item.schedule, planSchedule(item.schedule), through);
+    if (work.start) tasks.push({item, kind:"start", date:work.start});
+    for (const shipment of work.shipments) {
+      tasks.push({item, kind:"ship", date:shipment.due, shipment});
+    }
+  }
+  tasks.sort((a,b)=>a.date.localeCompare(b.date));
+  const byId = new Map(jobs.map(({item})=>[item.id,item]));
+  return tasks.concat(reviews.map(row=>({kind:"review", row, item:byId.get(row.job)})));
 }

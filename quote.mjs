@@ -153,6 +153,7 @@ export function solvePrice(quote, targetBasisPoints) {
 
 export function quoteWorkflowStage(quote) {
   if (!quote.final) return "draft";
+  if (quote.cancelledAt) return "cancelled";
   if (quote.completedAt || quote.stockRecordedAt) return "completed";
   if (quote.acceptedAt) return "accepted";
   return quote.sentAt ? "sent" : "ready";
@@ -162,6 +163,7 @@ export function advanceQuoteWorkflow(quote, next, date = new Date().toISOString(
   const stage = quoteWorkflowStage(quote);
   if (stage === "ready" && next === "sent") return { ...quote, sentAt: date };
   if ((stage === "ready" || stage === "sent") && next === "accepted") return { ...quote, acceptedAt: date };
+  if (stage === "accepted" && next === "cancelled") return { ...quote, cancelledAt: date, pendingStock:false };
   if (stage === "accepted" && next === "completed") return { ...quote, completedAt: date };
   throw new RangeError("This quote cannot move to that status.");
 }
@@ -235,6 +237,28 @@ export function jobEconomics(job, recorded=job.actualJob) {
     materialDelta:materials(actual)-materials(estimated),
     laborDelta:minutes(actual)-minutes(estimated),
     machineDelta:machine(actual)-machine(estimated),differences};
+}
+
+export function costComparison(result) {
+  const {estimated,actual}=result;
+  const sum=(quote,categories,key)=>quote.lines.reduce((total,line)=>
+    total+(categories.includes(line.category)?line[key]:0),0);
+  const row=(label,quoted,used,unit="money")=>({label,quoted,used,delta:used-quoted,unit});
+  const category=(label,types,time=false)=>{
+    const key=time?"minutes":"amountCents";
+    return row(label,sum(estimated,types,key),sum(actual,types,key),time?"minutes":"money");
+  };
+  return [
+    category("Materials and packaging",["material","packaging"]),
+    category("Labor time",["ownerLabor","labor"],true),
+    category("Labor cost",["ownerLabor","labor"]),
+    category("Machine time",["machine"],true),
+    category("Machine cost",["machine"]),
+    row("Production cost",estimated.productionCents,actual.productionCents),
+    row("Seller shipping",estimated.shippingCents,result.shipping),
+    row("Selling fees",estimated.feeCents,result.fees),
+    row("Profit",estimated.profitCents,result.profit)
+  ];
 }
 
 export function summarizeJobs(rows) {

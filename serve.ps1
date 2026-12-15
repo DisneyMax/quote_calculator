@@ -20,6 +20,9 @@ $files = @{
     '/vendor/pdfjs/pdf.worker.min.mjs' = 'vendor/pdfjs/pdf.worker.min.mjs'
     '/examples/luggage-tag-data.mjs' = 'examples/luggage-tag-data.mjs'
 }
+foreach ($route in '/dashboard','/today','/quote','/quotes','/materials','/shop-rates','/customers','/bookkeeping','/plan','/plan/calendar') {
+    $files[$route] = 'index.html'
+}
 $types = @{
     '.html' = 'text/html; charset=utf-8'
     '.css' = 'text/css; charset=utf-8'
@@ -35,7 +38,9 @@ try {
     while ($listener.IsListening) {
         $context = $listener.GetContext()
         try {
-            $file = $files[$context.Request.Url.AbsolutePath]
+            $path = $context.Request.Url.AbsolutePath
+            $file = $files[$path]
+            if ($path -cmatch '^/quotes/[^/]+$') { $file = 'index.html' }
             if ($context.Request.HttpMethod -ne 'GET') {
                 $context.Response.StatusCode = 405
             } elseif ($null -eq $file) {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {reservationIndex,stockPosition,quoteMaterialNeeds,applyQuoteUsage,convertMaterialUnit} from "./inventory.mjs";
-import {calculateQuote} from "./quote.mjs";
+import {advanceQuoteWorkflow,quoteWorkflowStage,calculateQuote} from "./quote.mjs";
 
 const leather={id:"m",name:"Leather",unit:"sq ft",stock:"10",purchase:"5",lowStock:"2"};
 const line={id:"a",scope:"sellableUnit",usage:"1.25",rate:{cents:100,units:1},material:{id:"m",unit:"sq ft"}};
@@ -48,4 +48,32 @@ test("ranges and compatible unit changes retain reservations without editing the
  assert.equal(quoteMaterialNeeds(calculateQuote(job.input).lines,[converted])[0].movementQuantity,"432");
  assert.equal(line.material.unit,"sq ft");
  assert.equal(position([job],{...leather,unit:"grams"}).unknown,true);
+});
+test("shared shortage resolves after an edit or cancellation with no change to stock or issued lines",()=>{
+ const other={...job,id:"two",payments:[{cents:500}]};
+ const item={...leather,stock:"5"};
+ const before=structuredClone(other);
+ assert.equal(position([job,other],item).shortage,"1");
+ const adjusted={...other,reservationOverrides:[{id:"m",amount:"1.5",unit:"sq ft"}]};
+ assert.equal(position([job,adjusted],item).available,"0.5");
+ const cancelled=advanceQuoteWorkflow(adjusted,"cancelled");
+ assert.equal(quoteWorkflowStage(cancelled),"cancelled");
+ assert.equal(position([job,cancelled],item).available,"2");
+ assert.deepEqual(cancelled.input,before.input);
+ assert.deepEqual(cancelled.payments,before.payments);
+ assert.deepEqual(other,before);
+ assert.equal(item.stock,"5");
+ assert.throws(()=>advanceQuoteWorkflow(cancelled,"completed"));
+ assert.throws(()=>advanceQuoteWorkflow({...job,completedAt:"done"},"cancelled"));
+});
+test("reservation adjustments survive conversion and can release a single material or the completed hold",()=>{
+ const edit={id:"m",amount:"2",unit:"sq ft"};
+ const adjusted={...job,reservationOverrides:[edit]};
+ assert.equal(position([adjusted],convertMaterialUnit(leather,"sq in")).reserved,"288");
+ assert.equal(position([{...adjusted,reservationOverrides:[{...edit,amount:"0"}]}]).reserved,"0");
+ const done={...adjusted,completedAt:"done",pendingStock:true};
+ assert.equal(position([done]).reserved,"2");
+ assert.equal(position([{...done,pendingStock:false}]).reserved,"0");
+ for(const edits of [[edit,edit],[{...edit,id:"missing"}],[{...edit,amount:"-1"}]])
+   assert.throws(()=>position([{...job,reservationOverrides:edits}]));
 });

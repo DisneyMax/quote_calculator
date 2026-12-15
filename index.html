@@ -5,26 +5,40 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Calculate production costs and margins for a Dacha Craft order.">
   <title>Quote calculator | Dacha Craft</title>
-  <link rel="stylesheet" href="./styles.css">
-  <script type="module" src="./app.mjs"></script>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header class="masthead">
-    <div class="header-inner"><img class="header-logo" src="./assets/dacha-craft-logo.jpg" alt="" width="1124" height="965"><strong>Dacha Craft</strong><span class="section-label">Quote calculator</span></div>
+    <div class="header-inner"><img class="header-logo" src="/assets/dacha-craft-logo.jpg" alt="" width="1124" height="965"><strong>Dacha Craft</strong><span class="section-label">Quote calculator</span></div>
   </header>
   <main>
     <nav class="workspace-nav" aria-label="Workspace">
-      <button type="button" data-view="dashboard-view" aria-pressed="true">Dashboard</button>
-      <button type="button" data-view="quote-view" aria-pressed="false">Quote</button>
-      <button type="button" data-view="saved-view" aria-pressed="false">Quotes and jobs</button>
-      <button type="button" data-view="library-view" aria-pressed="false">Material library</button>
-      <button type="button" data-view="rates-view" aria-pressed="false">Shop rates</button>
-      <button type="button" data-view="customers-view" aria-pressed="false">Customers</button>
-      <button type="button" data-view="books-view" aria-pressed="false">Bookkeeping</button>
-      <button type="button" data-view="plan-view" aria-pressed="false">Monthly plan</button>
+      <a data-view="dashboard-view" href="/dashboard">Dashboard</a>
+      <a data-view="today-view" href="/today">Today</a>
+      <a data-view="quote-view" href="/quote">Quote</a>
+      <a data-view="saved-view" href="/quotes">Quotes and jobs</a>
+      <a data-view="library-view" href="/materials">Material library</a>
+      <a data-view="rates-view" href="/shop-rates">Shop rates</a>
+      <a data-view="customers-view" href="/customers">Customers</a>
+      <a data-view="books-view" href="/bookkeeping">Bookkeeping</a>
+      <a data-view="plan-view" href="/plan">Monthly plan</a>
     </nav>
     <p id="workspace-status" role="status" hidden></p>
     <p id="workspace-revision-status" class="hint" role="status"></p>
+    <section id="today-view" class="panel" hidden aria-labelledby="today-heading">
+      <div class="panel-heading"><h1 id="today-heading">Today</h1><time id="today-date"></time></div>
+      <div class="inline-controls">
+        <label>Show tasks<select id="today-filter">
+          <option value="">All tasks</option><option value="start">Production starts</option>
+          <option value="ship">Shipments</option><option value="payment">Overdue payments</option>
+          <option value="review">Bookkeeping review</option>
+        </select></label>
+        <p class="hint" id="today-count" role="status"></p>
+      </div>
+      <p class="hint">Includes overdue work and the next seven days starting today. Deposits are due on acceptance and balances on completion. Only known payment deadlines count.</p>
+      <div id="today-list"></div>
+    </section>
     <section id="dashboard-view" aria-labelledby="dashboard-heading">
       <div class="panel-heading">
         <h1 id="dashboard-heading">Business dashboard</h1>
@@ -37,7 +51,7 @@
       </section>
       <div class="dashboard-columns">
         <section class="panel">
-          <h2>Today’s priorities</h2>
+          <div class="panel-heading"><h2>Today’s priorities</h2><a class="job-link" href="/today">Open Today</a></div>
           <div id="dashboard-tasks"></div>
           <p class="hint">Start and ship dates include overdue work. Deposits are due on acceptance and balances on completion. Unpaid amounts become overdue the following day.</p>
         </section>
@@ -469,7 +483,7 @@
       <h2 class="sr-only" id="saved-quotes-heading" tabindex="-1">Job list</h2>
       <div class="fields" id="saved-quote-filters">
         <label>Search quotes and jobs<input id="saved-quote-search" type="search" placeholder="Product, customer, or reference"></label>
-        <label>Stage<select id="saved-quote-stage"><option value="">All stages</option><option value="draft">Draft</option><option value="ready">Ready to send</option><option value="sent">Sent</option><option value="accepted">Accepted</option><option value="completed">Completed</option></select></label>
+        <label>Stage<select id="saved-quote-stage"><option value="">All stages</option><option value="draft">Draft</option><option value="ready">Ready to send</option><option value="sent">Sent</option><option value="accepted">Accepted</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select></label>
         <label>Payment<select id="saved-quote-payment"><option value="">Any payment status</option><option value="due">Balance due</option><option value="outstanding">Outstanding orders</option><option value="overdue">Overdue payments</option><option value="paid">Paid in full</option></select></label>
         <label>Job actuals<select id="saved-quote-actuals"><option value="">Any actuals status</option><option value="pending">Actuals pending</option><option value="recorded">Actuals recorded</option></select></label>
       </div>
@@ -488,8 +502,8 @@
     <section id="plan-view" class="panel" hidden aria-labelledby="plan-heading">
       <div class="panel-heading"><h1 id="plan-heading">Monthly plan</h1><button type="button" id="new-plan">New plan</button></div>
       <div class="workspace-nav" role="group" aria-label="Monthly plan views">
-        <button type="button" id="forecast-tab" aria-pressed="true">Forecast</button>
-        <button type="button" id="calendar-tab" aria-pressed="false">Calendar</button>
+        <a id="forecast-tab" href="/plan">Forecast</a>
+        <a id="calendar-tab" href="/plan/calendar">Calendar</a>
       </div>
       <div id="forecast-panel">
       <p class="hint">Use saved quotes as order types. Order counts apply each quote’s own quantity, channel fees, and setup.</p>
@@ -584,7 +598,7 @@
       <article class="customer-paper panel">
         <header class="customer-header">
           <div class="customer-masthead">
-            <img class="customer-logo" src="./assets/dacha-craft-logo.jpg" alt="Dacha Craft" width="1124" height="965">
+            <img class="customer-logo" src="/assets/dacha-craft-logo.jpg" alt="Dacha Craft" width="1124" height="965">
             <h1 id="customer-quote-heading" tabindex="-1">Quote</h1>
             <p id="customer-document-type">Quote</p>
           </div>
@@ -705,8 +719,10 @@
     <form method="dialog">
       <h2 id="quote-materials-heading">Materials for this order</h2>
       <p id="quote-materials-product" class="hint"></p>
+      <p class="hint">Adjust the total held for this job. Zero releases a material. Changes leave stock on hand and the issued quote intact.</p>
       <div id="quote-materials-list"></div>
-      <div class="actions"><button autofocus>Done</button></div>
+      <p id="reservation-error" role="alert" class="loss"></p>
+      <div class="actions"><button type="button" id="save-reservations" class="primary-action">Save reservations</button><button type="button" id="restore-reservations">Use quoted amounts</button><button formnovalidate>Close</button></div>
     </form>
   </dialog>
   <dialog id="workspace-conflict-dialog" aria-labelledby="workspace-conflict-heading">
@@ -716,7 +732,7 @@
       <ul id="workspace-conflict-records"></ul>
       <div class="actions">
         <button value="cancel" autofocus>Keep editing</button>
-        <a href="./" target="_blank" rel="noopener">Open latest workspace</a>
+        <a href="/" target="_blank" rel="noopener">Open latest workspace</a>
         <button id="reapply-workspace-changes" value="reapply" class="primary-action">Reapply and save</button>
       </div>
     </form>
@@ -742,14 +758,20 @@
       <p class="hint">Optional totals for this job only. Blank fields use quoted shipping and estimated fees, or recorded processing fees on fully paid orders. These values do not create bookkeeping entries.</p>
       <label class="check-label" id="job-stock-option"><input type="checkbox" name="deduct-stock">Deduct linked materials from stock</label>
       <p id="job-stock-note" class="hint" hidden></p><div id="job-stock-preview" aria-live="polite"></div>
+      <div id="job-comparison"></div>
       <dl id="job-actual-totals" class="profit"></dl>
       <p id="quote-usage-error" class="hint loss" role="status" hidden></p>
       <div class="actions">
         <button type="button" id="cancel-quote-usage">Cancel</button>
         <button type="button" id="edit-job-actuals" hidden>Correct actuals</button>
         <button id="save-job-actuals">Save job actuals</button>
-        <button type="button" id="use-actual-recipe" hidden>Use actual quantities in recipe</button>
+        <button type="button" id="use-actual-recipe" hidden>Preview recipe changes</button>
       </div>
+      <section id="recipe-preview" hidden aria-labelledby="recipe-preview-heading">
+        <h3 id="recipe-preview-heading" tabindex="-1">Recipe changes</h3>
+        <div id="recipe-changes"></div>
+        <div class="actions"><button type="button" id="apply-recipe-changes" class="primary-action">Apply to future quotes</button><button type="button" id="cancel-recipe-changes">Cancel changes</button></div>
+      </section>
     </form>
   </dialog>
   <dialog id="delete-quote-dialog" class="delete-dialog" aria-labelledby="delete-quote-heading" aria-describedby="delete-quote-description">

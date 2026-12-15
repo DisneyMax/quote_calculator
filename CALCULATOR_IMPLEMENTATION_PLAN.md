@@ -138,3 +138,40 @@ Use disposable browser profiles throughout. Record the browser, fixture, expecte
 - Profit deducts owner labor and reflects the full order less recorded sales tax, production, shipping and fees. Outstanding balances are shown separately. Enter actual shipping and fees in job actuals, including zero. Blank amounts use quoted shipping and estimated fees unless a fully paid job has recorded positive payment fees.
 - Owner earnings per hour add owner labor back to profit for jobs with owner time. Expand a job to compare usage, change the target margin and start an unsaved repeat quote using recorded usage and the original selling rates. CSV uses the original target.
 - All 36 tests passed. Chrome at 375 px verified a $675 unpaid order with $40 production, $5 shipping and $2 fees showed $628 profit. Verified month filtering, numeric negative CSV changes, and a 50% target opening a new $30 per item quote using the original zero fee rate without changing saved jobs.
+
+## Job workflow roadmap after Phase 14
+
+Based on CODEX_PAGE_ROUTES.md and CODEX_JOB_WORKFLOW_IMPROVEMENTS.md. Keep one localhost origin, existing storage keys and immutable issued quotes. Verify each phase with disposable records and the automated suite before continuing.
+
+### Phase 15 · Page routes and direct jobs — verified December 15, 2026
+Serve the editor at / and /quote, plus /dashboard, /quotes, /materials, /shop-rates, /customers, /bookkeeping, /plan and /plan/calendar. Use native links, history and current-page markers. Add /quotes/<id> with balance, schedule, stage actions and a missing-job fallback. Connect calendar, customer history, books and job lists. Check nested reloads, unknown paths, same-name jobs, keyboard, modified clicks, cross-tab storage and canceled edits.
+
+Chrome verified direct loads of all ten page paths, nested assets, 404 handling, browser history, keyboard navigation, modified clicks, two same-name quotes, a missing job, calendar-to-job navigation and a second tab receiving draft changes. Switching pages retains the editor. Canceling a replacement preserved both the URL and draft. All 36 automated tests passed.
+
+### Phase 16 · Today — verified December 15, 2026
+Extend the Phase 11 dashboard with a local-date queue of upcoming starts and shipments, known overdue balances and bookkeeping reviews. Reuse schedule, payment and review rules. Route entries to jobs or review actions. Verify rescheduling, payment, completion and review remove stale tasks. Never infer a deadline from an unpaid balance.
+
+Open /today from navigation or the dashboard. The queue covers overdue items, today and six more local dates, with a separate bookkeeping review group. Filter by production, shipment, payment or review. Payment actions suggest only the overdue amount. A stock recording timestamp never substitutes for a completion deadline.
+
+All 38 tests passed. Disposable Chrome records verified direct opening in a second tab, a 375 px layout, filtering, moving a start beyond the window, a completed job retaining its pending shipment, and a simulated next day. Confirming unpaid cleared only the review. Recording $225 cleared the overdue payment. Marking the shipment shipped cleared the final task.
+
+### Phase 17 · Reservation lifecycle — verified December 15, 2026
+Audit Phase 12 against competing jobs, requirements changes, cancellation and closure. Preserve unit conversion and incoming purchase tracking. Add missing release paths and shared shortage warnings. Reconcile holds with actual stock in one save. Verify retry, cancellation, partial availability and historical stock integrity.
+
+Accepted jobs use Check materials to edit the total reserved per material or restore quoted amounts. Zero releases a material. Shared shortages identify the gap against confirmed stock. More → Cancel job keeps quotes and payment history, removes active work and releases reservations without issuing refunds. Completed jobs awaiting actuals retain holds until actuals are saved or Release reservations is selected. Actual usage remains based on the original lines and is saved with the stock movement.
+
+All 40 automated tests passed. In a disposable Chrome workspace two orders competed for 3 sq ft. Both flagged the shortage. Editing and cancelling released only the intended amounts, retained a $50 payment and left the issued input unchanged. Verified explicit release and automatic release separately. Saving actuals again after using 1.5 sq ft left 1.5 sq ft on hand with one movement.
+
+### Phase 18 · Shipment tracking — verified December 15, 2026
+Extend existing schedule destinations with independent pending, packed and shipped states, carrier, tracking number and shipped date. Preserve deadlines and issued addresses. Show progress on jobs, calendar and Today. Verify a split order with one shipment outstanding, reload and backup recovery, independent of payment and production.
+
+Open Schedule on an accepted or completed job. Each destination retains its own carrier, tracking number, shipped date and deadlines. Newly shipped destinations default to today, with an editable date. Packed work remains active.
+
+All 41 tests passed, including a split shipment backup merge. Chrome verified that shipping East and packing West left only West in Today’s shipment queue. Both tracking numbers and dates appeared after reopening the job. The accepted quote and balance were unchanged.
+
+### Phase 19 · Quote-to-actual review — verified December 15, 2026
+Extend Phase 14 with side-by-side estimates, actuals and differences for materials, labor, machine time and profit. Reuse recipe updates with an explicit before/after preview and confirmation. Test 35 extra finishing minutes, cancel and apply. Only future recipes change. Compare issued snapshots and recorded actuals before and after.
+
+Open View job costs on a completed job with recorded actuals. Compare quoted and actual material and packaging costs, labor and machine time and costs, production cost, seller shipping, selling fees and profit. Preview recipe changes appears when an associated saved recipe has matching lines with changed amounts. Cancel leaves the recipe intact. Apply to future quotes updates only the saved recipe.
+
+All 43 automated tests passed. Chrome verified 30 quoted and 65 actual finishing minutes at $25 per hour. The extra 35 minutes increased cost and reduced profit by $14.58. Cancelling retained 30 minutes. Applying loaded 65 minutes into a new quote while the entire saved job, including recorded actuals, remained unchanged.

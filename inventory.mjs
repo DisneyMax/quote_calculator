@@ -79,11 +79,29 @@ export function reservesStock(job) {
     (stage === "accepted" || (stage === "completed" && job.pendingStock === true));
 }
 
+// Keep overrides in the unit used when edited. Reuse normal conversion on each read.
+export function reservationNeeds(job, materials, reservations) {
+  const lines = calculateQuote(job.input).lines;
+  const edits = job.reservationOverrides ?? [];
+  if (!Array.isArray(edits)) throw Error("Invalid material reservations.");
+  const changed = new Map();
+  for (const edit of edits) {
+    if (!edit?.id || !lines.some(line=>line.material?.id===edit.id) || changed.has(edit.id) ||
+        typeof edit.unit!=="string" || !edit.unit.trim() || typeof edit.amount!=="string") {
+      throw Error("Check the job’s reservation materials and units.");
+    }
+    const amount=quantity(scaled(edit.amount,9),9);
+    changed.set(edit.id,{material:{id:edit.id,unit:edit.unit},totalUsage:amount,label:edit.label});
+  }
+  const adjusted=lines.filter(line=>!changed.has(line.material?.id)).concat([...changed.values()]);
+  return quoteMaterialNeeds(adjusted,materials,reservations,job.id);
+}
+
 export function reservationIndex(jobs, materials) {
   const index = new Map();
   for (const job of jobs) {
     if (!reservesStock(job)) continue;
-    const needs = quoteMaterialNeeds(calculateQuote(job.input).lines, materials);
+    const needs = reservationNeeds(job, materials);
     for (const need of needs) {
       if (!index.has(need.id)) index.set(need.id, []);
       index.get(need.id).push({ job, amount: need.required, unit: need.unit, compatible: need.matchingUnit });
