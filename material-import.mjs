@@ -1,3 +1,5 @@
+import { recordStock } from "./inventory.mjs";
+
 const money = /\$\s*(\d[\d,]*\.\d{2})/;
 const materialTypes = ["other", "leather", "thread", "filament", "hardware", "sheet", "packaging"];
 const maxRows = 500;
@@ -290,20 +292,12 @@ export function matchesImport(existing, incoming) {
   const source = incoming.source;
   const comparable = origins.filter(origin => source?.vendor && origin.vendor === source.vendor && origin.sku && source.sku);
   if (comparable.length) return comparable.some(origin => identity(origin.sku) === identity(source.sku));
-  if (!similarNames(existing, incoming)) return false;
+  const remembered = source?.vendor && source.description && origins.some(origin =>
+    origin.vendor === source.vendor && identity(origin.description) === identity(source.description));
+  if (!remembered && !similarNames(existing, incoming)) return false;
   if (identity(existing.name) === identity(incoming.name) && origins.some(origin => sameOrder(origin, source))) return true;
   return unitIdentity(existing.unit) === unitIdentity(incoming.unit) && compatibleType(existing, incoming) &&
     (!existing.weight || !incoming.weight || Number(existing.weight) === Number(incoming.weight));
-}
-
-function addQuantity(first, second) {
-  const scaled = value => {
-    const [whole, decimals = ""] = String(value).split(".");
-    return BigInt(whole + decimals.padEnd(6, "0"));
-  };
-  const total = scaled(first) + scaled(second);
-  const decimal = String(total % 1000000n).padStart(6, "0").replace(/0+$/, "");
-  return String(total / 1000000n) + (decimal ? "." + decimal : "");
 }
 
 export function applyImportedMaterial(existing, incoming) {
@@ -318,9 +312,13 @@ export function applyImportedMaterial(existing, incoming) {
   if (previouslyRecorded && (Number(incoming.stock) > 0 || incoming.stockUpper)) {
     throw new Error("This order is already recorded for this material. Use zero stock for the import and adjust stock separately if needed.");
   }
-  const merged = { ...existing, type: (existing.type ?? "other") === "other" ? incoming.type ?? "other" : existing.type,
+  const typed = { ...existing, type: (existing.type ?? "other") === "other" ? incoming.type ?? "other" : existing.type };
+  const counted = Number(incoming.stock) > 0 || incoming.stockUpper
+    ? recordStock(typed, { kind: "receive", amount: incoming.stock, upper: incoming.stockUpper,
+      plus: incoming.stockPlus, source: incoming.source, note: "Received during import" }) : typed;
+  const merged = { ...counted,
     cost: incoming.cost, purchase: incoming.purchase, effectiveAt: incoming.effectiveAt,
-    stock: addQuantity(existing.stock, incoming.stock), source: incoming.source, sources: [...history, incoming.source],
+    source: incoming.source, sources: [...history, incoming.source],
     link: incoming.link || existing.link };
   for (const key of ["purchaseUpper", "purchasePlus"]) {
     if (incoming[key] == null) delete merged[key];
@@ -328,10 +326,6 @@ export function applyImportedMaterial(existing, incoming) {
   }
   for (const key of ["weight", "cut", "photo"]) {
     if (incoming[key]) merged[key] = incoming[key];
-  }
-  if (existing.stockUpper || incoming.stockUpper) {
-    merged.stockUpper = addQuantity(existing.stockUpper ?? existing.stock, incoming.stockUpper ?? incoming.stock);
-    merged.stockPlus = Boolean(existing.stockPlus || incoming.stockPlus);
   }
   return merged;
 }

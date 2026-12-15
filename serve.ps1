@@ -5,9 +5,11 @@ $files = @{
     '/' = 'index.html'
     '/index.html' = 'index.html'
     '/styles.css' = 'styles.css'
+    '/assets/dacha-craft-logo.jpg' = 'assets/dacha-craft-logo.jpg'
     '/app.mjs' = 'app.mjs'
     '/quote.mjs' = 'quote.mjs'
     '/material-import.mjs' = 'material-import.mjs'
+    '/inventory.mjs' = 'inventory.mjs'
     '/pdf-order-text.mjs' = 'pdf-order-text.mjs'
     '/vendor/pdfjs/pdf.min.mjs' = 'vendor/pdfjs/pdf.min.mjs'
     '/vendor/pdfjs/pdf.worker.min.mjs' = 'vendor/pdfjs/pdf.worker.min.mjs'
@@ -16,6 +18,7 @@ $files = @{
 $types = @{
     '.html' = 'text/html; charset=utf-8'
     '.css' = 'text/css; charset=utf-8'
+    '.jpg' = 'image/jpeg'
     '.mjs' = 'text/javascript; charset=utf-8'
 }
 $listener = [System.Net.HttpListener]::new()
