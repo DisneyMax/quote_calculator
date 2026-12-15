@@ -15,13 +15,15 @@
   <main>
     <nav class="workspace-nav" aria-label="Workspace">
       <button type="button" data-view="quote-view" aria-pressed="true">Quote</button>
-      <button type="button" data-view="saved-view" aria-pressed="false">Saved work</button>
+      <button type="button" data-view="saved-view" aria-pressed="false">Quotes and jobs</button>
       <button type="button" data-view="library-view" aria-pressed="false">Material library</button>
       <button type="button" data-view="rates-view" aria-pressed="false">Shop rates</button>
       <button type="button" data-view="customers-view" aria-pressed="false">Customers</button>
+      <button type="button" data-view="books-view" aria-pressed="false">Bookkeeping</button>
       <button type="button" data-view="plan-view" aria-pressed="false">Monthly plan</button>
     </nav>
     <p id="workspace-status" role="status" hidden></p>
+    <p id="workspace-revision-status" class="hint" role="status"></p>
     <div id="quote-view">
     <div class="page-heading">
       <div><h1>Quote calculator</h1><p>Price an order from your materials, shop time, and selling costs.</p></div>
@@ -80,6 +82,7 @@
             <button type="button" id="refresh-rates">Review current rates</button>
           </div>
           <p class="hint recipe-hint" id="cost-scope-hint"></p>
+          <p id="quote-unit-review" class="hint" role="status" hidden></p>
           <p class="hint recipe-hint">Use matching units for the amount used and the rate. For example, an hourly rate covers 60 minutes.</p>
           <div id="recipe"></div>
           <details id="quote-stock" class="quote-options" hidden>
@@ -182,7 +185,7 @@
           <p id="error" role="status" hidden></p>
           <dl class="quote-headline-profit">
             <div><dt>Estimated profit</dt><dd id="profit"></dd></div>
-            <div><dt>Actual margin</dt><dd id="margin"></dd></div>
+            <div><dt>Margin vs. target</dt><dd id="margin"></dd></div>
           </dl>
           <p class="hint" id="target-status"></p>
           <div class="actions">
@@ -219,7 +222,7 @@
       <div class="actions"><button type="button" id="open-material-form" class="primary-action">Add material</button></div>
       <details class="import-panel" id="material-import-panel">
         <summary>Import materials</summary>
-        <p class="hint">Choose a Rocky Mountain Leather Supply or BuckleGuy order confirmation, a BuckleGuy invoice, or a material CSV or JSON file. Review the rows and choose whether to update matching materials.</p>
+        <p class="hint">Choose a Rocky Mountain Leather Supply or BuckleGuy order confirmation, a BuckleGuy invoice, or a material CSV or JSON file. Review the rows and choose whether to update matching materials. Recognized PDF orders are saved to Bookkeeping for review even if you discard material drafts. CSV and JSON imports only affect the library.</p>
         <div class="actions">
           <label class="file-control">Order PDF, material CSV, or JSON<input id="material-import-files" type="file" accept=".pdf,.csv,.json" multiple></label>
           <button type="button" id="material-import-template">Download CSV template</button>
@@ -249,7 +252,7 @@
             </select>
           </label>
           <label>Unit<select id="material-unit-choice">
-            <option value="pieces">Pieces</option><option value="sq ft">Square feet</option><option value="meters">Meters</option>
+            <option value="pieces">Pieces</option><option value="sq ft">Square feet</option><option value="sq in">Square inches</option><option value="meters">Meters</option>
             <option value="grams">Grams</option><option value="sheets">Sheets</option><option value="custom">Custom</option>
           </select></label>
           <label id="material-custom-unit">Custom unit<input name="unit" required maxlength="30"></label>
@@ -344,12 +347,44 @@
       <details class="secondary-actions">
         <summary>Marketing export</summary>
         <p id="marketing-eligible" class="hint"></p>
-        <button type="button" id="export-marketing-customers">Export opted-in contacts</button>
+        <button type="button" id="export-marketing-customers">Export opted-in contacts (CSV)</button>
       </details>
     </section>
+    <section id="books-view" class="panel" hidden aria-labelledby="books-heading">
+      <div class="panel-heading"><h2 id="books-heading">Bookkeeping</h2><button id="book-add" class="primary primary-action">Record transaction</button></div>
+      <p>Record payments on the job. Only reviewed, paid entries affect cash. Refunds reopen the job balance.</p>
+      <form id="book-filters" class="book-fields">
+        <label>View<select name="view"><option>Register</option><option>Needs review</option><option>Month-end review</option></select></label>
+        <label>From<input type="date" name="from"></label><label>Through<input type="date" name="through"></label>
+        <label>Category<input name="category" type="search"></label><label>Vendor<input name="vendor" type="search"></label>
+        <label>Customer<input name="customer" type="search"></label><label>Job<input name="product" type="search"></label>
+        <button type="reset">Clear filters</button>
+      </form>
+      <p id="book-summary" role="status"></p>
+      <div id="statement" hidden><label>Statement net change ($)<input id="statement-net" type="number" step="0.01"></label><p id="statement-gap" role="status"></p></div>
+      <div class="actions"><button id="book-csv">Export register CSV</button><button id="category-csv">Export category totals CSV</button></div>
+      <p role="status" id="book-feedback"></p><div id="book-rows"></div>
+      <dialog id="book-dialog" aria-labelledby="book-title"><form id="book-form">
+        <h2 id="book-title">Record transaction</h2><div id="book-source"></div>
+        <div class="book-fields">
+          <label>Type<select name="kind"><option>Expense</option><option>Purchase</option><option>Supplier refund</option><option>Customer refund</option><option disabled>Payment</option></select></label>
+          <label>Category<input required name="category" list="categories"></label>
+          <datalist id="categories"><option>Materials</option><option>Postage</option><option>Packaging</option><option>Equipment</option><option>Fees</option><option>Other</option></datalist>
+          <label>Job<select name="job"></select></label><label>Vendor<input name="vendor"></label><label>Order number<input name="order"></label>
+          <label>Transaction date<input type="date" name="date" required></label><label>Payment date if paid<input type="date" name="paid"></label>
+          <label>Total including tax ($)<input type="number" name="cents" required min=".01" step=".01"></label>
+          <label>Tax included ($)<input type="number" name="tax" min="0" step=".01"></label>
+          <label>Additional processing fee ($)<input type="number" name="fee" min="0" step=".01"></label>
+          <label>Account or method<input name="account"></label><label>Supporting documents<input type="file" name="files" multiple></label>
+        </div>
+        <label><input type="checkbox" name="matched"> Matched to statement</label>
+        <p id="book-error" role="alert"></p>
+        <div class="actions"><button class="primary primary-action">Confirm transaction</button><button type="button" id="book-cancel">Cancel</button></div>
+      </form></dialog>
+    </section>
     <section id="saved-view" class="panel" hidden aria-labelledby="saved-heading">
-      <h1 id="saved-heading">Saved work</h1>
-      <h2 id="saved-quotes-heading" tabindex="-1">Quotes and jobs</h2>
+      <h1 id="saved-heading">Quotes and jobs</h1>
+      <h2 class="sr-only" id="saved-quotes-heading" tabindex="-1">Job list</h2>
       <div class="fields" id="saved-quote-filters">
         <label>Search quotes and jobs<input id="saved-quote-search" type="search" placeholder="Product, customer, or reference"></label>
         <label>Stage<select id="saved-quote-stage"><option value="">All stages</option><option value="draft">Draft</option><option value="ready">Ready to send</option><option value="sent">Sent</option><option value="accepted">Accepted</option><option value="completed">Completed</option></select></label>
@@ -363,20 +398,30 @@
       <div id="saved-plans"></div>
       <details class="secondary-actions" id="data-backup">
         <summary>Data &amp; backup</summary>
-      <p class="hint">Data stays in this browser. Export a backup to keep a portable copy.</p>
+      <p class="hint">Data stays in this browser. Backups include supporting documents. Keep a portable copy in a private location.</p>
       <div class="actions"><button type="button" id="export-backup">Export JSON backup</button><label class="file-control">Choose backup to review<input id="import-backup" type="file" accept=".json,application/json"></label></div>
         <p id="backup-feedback" class="hint" role="status"></p>
       </details>
     </section>
     <section id="plan-view" class="panel" hidden aria-labelledby="plan-heading">
       <div class="panel-heading"><h1 id="plan-heading">Monthly plan</h1><button type="button" id="new-plan">New plan</button></div>
+      <div class="workspace-nav" role="group" aria-label="Monthly plan views">
+        <button type="button" id="forecast-tab" aria-pressed="true">Forecast</button>
+        <button type="button" id="calendar-tab" aria-pressed="false">Calendar</button>
+      </div>
+      <div id="forecast-panel">
       <p class="hint">Use saved quotes as order types. Order counts apply each quote’s own quantity, channel fees, and setup.</p>
       <form id="plan-form">
         <div class="inline-controls"><label>Saved quote<select id="plan-quote"></select></label><button type="button" id="add-plan-order">Add order type</button></div>
         <p id="plan-empty" class="hint"></p>
         <div id="plan-orders"></div>
-        <dl id="plan-overview" class="plan-overview"></dl>
+        <dl id="plan-overview" aria-live="polite" class="plan-overview"></dl>
         <div class="fields"><label>Plan name<input id="plan-name" value="Monthly plan" required></label></div>
+        <details class="secondary-actions" open>
+          <summary>Additional selling costs</summary>
+          <p>Allocate by order count across all orders, a channel or a product. Quote fees and seller-paid shipping are already included. Enter each additional expense once.</p>
+          <div id="plan-costs"></div><button id="add-selling" type="button">Add selling cost</button>
+        </details>
         <details class="secondary-actions" open>
           <summary>Monthly costs and reserves</summary>
           <div class="fields">
@@ -393,7 +438,52 @@
         <p id="plan-save-status" class="hint" role="status"></p>
       </form>
       <div id="plan-result"></div>
+      </div>
+      <section id="calendar-panel" hidden>
+        <div class="panel-heading"><h2>Production calendar</h2><button id="calendar-today">Today</button></div>
+        <div class="actions"><button id="prev-month" aria-label="Previous month">←</button><strong id="calendar-month" aria-live="polite"></strong><button id="next-month" aria-label="Next month">→</button></div>
+        <div id="month-grid"></div>
+        <h3>Next 7 days and overdue</h3><div id="calendar-agenda"></div>
+        <h3>Weekly capacity</h3>
+        <div class="inline-controls">
+          <label>Labor hours per week<input id="weekly-labor" type="number" min="0" max="168" step="any"></label>
+          <label>Machine hours per week<input id="weekly-machine" type="number" min="0" step="any"></label>
+          <button id="save-capacity">Save capacity</button>
+        </div>
+        <div id="calendar-capacity"></div>
+        <h3>Job schedules</h3><div id="calendar-jobs"></div>
+        <p id="calendar-status" role="status"></p>
+      </section>
     </section>
+    <dialog id="schedule-dialog" aria-labelledby="schedule-title">
+      <form id="schedule-form">
+        <h2 id="schedule-title"></h2>
+        <div id="shipment-dates"></div>
+        <div class="fields">
+          <label>Transit business days<input name="transit" type="number" min="0" max="365" required></label>
+          <label>Buffer business days<input name="buffer" type="number" min="0" max="365" required></label>
+          <label>Hours per shop session<input name="session" type="number" min="0.01" max="24" step="any" required></label>
+          <label>Start by override<input name="start" type="date"></label>
+        </div>
+        <div id="schedule-days"></div>
+        <label class="check-label"><input type="checkbox" name="started">Production has started</label>
+        <h3>Production time</h3>
+        <p class="hint">Recipe hours are prefilled when available. Enter 0 for unused resources. Add only time outside the recipe for prep, finishing and packing.</p>
+        <div class="fields" id="schedule-hours"></div>
+        <h3>Readiness</h3>
+        <p id="schedule-readiness" class="hint"></p>
+        <div class="fields">
+          <label>Artwork<select name="artwork"><option value="unknown">Unconfirmed</option><option value="pending">Waiting for approval</option><option value="approved">Approved</option><option value="none">Not required</option></select></label>
+          <label>Artwork expected<input type="date" name="artDate"></label>
+          <label>Material readiness<select name="materials"><option value="auto">Use library stock</option><option value="waiting">Waiting for supplies</option><option value="ready">Supplies confirmed</option></select></label>
+          <label>Materials expected<input type="date" name="materialDate"></label>
+          <label>Deposit expected<input type="date" name="depositDate"></label>
+        </div>
+        <div id="schedule-preview" role="status"></div>
+        <div class="actions"><button type="button" id="schedule-cancel">Cancel</button><button class="primary-action">Save schedule</button></div>
+        <p id="schedule-error" class="loss" role="alert"></p>
+      </form>
+    </dialog>
     <section id="customer-view" hidden aria-labelledby="customer-quote-heading">
       <div class="actions customer-toolbar">
         <button type="button" id="back-from-customer">Back</button>
@@ -448,7 +538,7 @@
   </main>
   <dialog id="completed-shipping-dialog" aria-labelledby="completed-shipping-heading">
     <form id="completed-shipping-form">
-      <h2 id="completed-shipping-heading">Shipping charge for the customer</h2>
+      <h2 id="completed-shipping-heading">Add shipping to the customer balance</h2>
       <p class="hint">Add shipping to the customer’s outstanding balance. The original quote and prior receipts are preserved.</p>
       <div class="fields">
         <label class="wide">Additional shipping ($)<input name="shipping" type="number" min="0" step="0.01" required></label>
@@ -532,6 +622,18 @@
       <div class="actions"><button autofocus>Done</button></div>
     </form>
   </dialog>
+  <dialog id="workspace-conflict-dialog" aria-labelledby="workspace-conflict-heading">
+    <form method="dialog">
+      <h2 id="workspace-conflict-heading">Review changes from another tab</h2>
+      <p id="workspace-conflict-summary" class="hint"></p>
+      <ul id="workspace-conflict-records"></ul>
+      <div class="actions">
+        <button value="cancel" autofocus>Keep editing</button>
+        <a href="./" target="_blank" rel="noopener">Open latest workspace</a>
+        <button id="reapply-workspace-changes" value="reapply" class="primary-action">Reapply and save</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="quote-review-dialog" aria-labelledby="quote-review-heading">
     <form method="dialog">
       <h2 id="quote-review-heading"></h2>
@@ -585,6 +687,7 @@
       <div class="stock-fields">
         <label>Movement<select name="kind"><option value="receive">Receive stock</option><option value="use">Record usage</option><option value="adjust">Correct stock count</option></select></label>
         <label id="stock-order-field">Order<select name="order"></select></label>
+        <label class="check-label" id="partial-receipt" hidden><input type="checkbox" name="partial"> More stock from this order will arrive later</label>
         <label><span id="movement-quantity-label">Quantity</span><input name="amount" type="number" min="0.5" step="0.5" required></label>
         <label id="movement-upper-field" hidden>Upper estimate<input name="upper" type="number" min="0.000001" step="0.000001" disabled></label>
         <label id="movement-plus-field" class="check-label" hidden><input name="plus" type="checkbox" disabled>Upper estimate may be higher (+)</label>
