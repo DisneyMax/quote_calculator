@@ -7,6 +7,7 @@ $files = @{
     '/styles.css' = 'styles.css'
     '/assets/dacha-craft-logo.jpg' = 'assets/dacha-craft-logo.jpg'
     '/app.mjs' = 'app.mjs'
+    '/receipt-mail.mjs' = 'receipt-mail.mjs'
     '/quote.mjs' = 'quote.mjs'
     '/material-import.mjs' = 'material-import.mjs'
     '/inventory.mjs' = 'inventory.mjs'

@@ -76,6 +76,9 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 #workspace-status { margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--border); background: var(--paper); border-radius: 6px; }
 .record { border-top: 1px solid var(--border); padding-block: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; overflow-wrap: anywhere; }
 .record p { color: var(--muted); margin-top: 4px; }
+.customer-history { flex: 1 0 100%; padding-inline-start: 12px; }
+.customer-history summary { cursor: pointer; font-weight: 650; }
+#customer-form .check-label { margin-top: 14px; }
 .material-group { margin-top: 18px; }
 .material-group h2 { margin-bottom: 8px; }
 .delete-dialog { width: min(440px, calc(100% - 32px)); border: 1px solid var(--border); border-radius: 12px; padding: 22px; color: inherit; background: var(--paper); }
@@ -100,6 +103,7 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 .saved-quote-row .quote-primary { grid-column: 1; grid-row: 1; }
 .saved-quote-row .quote-transition { grid-column: 2; grid-row: 1; }
 .saved-quote-row .quote-more { grid-column: 3; grid-row: 1; position: relative; }
+.quote-payment-actions { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 8px; }
 .saved-quote-row .quote-more > .actions {
   position: absolute;
   inset-inline-end: 0;
@@ -125,8 +129,8 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 #customer-view { max-width: 780px; margin-inline: auto; }
 .customer-toolbar { justify-content: space-between; }
 .button-link { display: inline-block; padding: 8px 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--paper); color: inherit; font-size: .875rem; font-weight: 650; text-decoration: none; }
-#quote-payment-dialog { width: min(480px, calc(100% - 32px)); border: 1px solid var(--border); border-radius: 12px; padding: 22px; color: inherit; background: var(--paper); }
-#quote-payment-dialog::backdrop { background: #252a2360; }
+#quote-payment-dialog, #quote-receipts-dialog, #payment-request-dialog, #completed-shipping-dialog { width: min(480px, calc(100% - 32px)); border: 1px solid var(--border); border-radius: 12px; padding: 22px; color: inherit; background: var(--paper); }
+#quote-payment-dialog::backdrop, #quote-receipts-dialog::backdrop, #payment-request-dialog::backdrop, #completed-shipping-dialog::backdrop { background: #252a2360; }
 .customer-paper {
   --quote-ink: #392518;
   --quote-rule: #c9b8a6;

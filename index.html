@@ -18,6 +18,7 @@
       <button type="button" data-view="library-view" aria-pressed="false">Material library</button>
       <button type="button" data-view="rates-view" aria-pressed="false">Shop rates</button>
       <button type="button" data-view="saved-view" aria-pressed="false">Saved work</button>
+      <button type="button" data-view="customers-view" aria-pressed="false">Customers</button>
       <button type="button" data-view="plan-view" aria-pressed="false">Monthly plan</button>
     </nav>
     <p id="workspace-status" role="status" hidden></p>
@@ -96,6 +97,8 @@
           <h2 id="customer-fields-heading">Customer quote details</h2>
           <p class="hint">The quote date defaults to today. Add the other details as needed.</p>
           <div class="fields">
+            <label>Saved customer<select id="quote-customer-picker"></select></label>
+            <button type="button" id="save-quote-customer">Save as customer</button>
             <label>Customer name<input id="quote-customer" maxlength="120"></label>
             <label>Customer email<input id="quote-email" type="email" maxlength="160"></label>
             <label>Customer phone<input id="quote-phone" type="tel" maxlength="50"></label>
@@ -113,6 +116,20 @@
               <p id="quote-included-status" class="hint" role="status" hidden></p>
             </div>
             <label class="wide">Lead time<input id="quote-lead-time" maxlength="180" placeholder="e.g. 5–7 business days after proof approval"></label>
+            <label>Deposit terms
+              <select id="quote-deposit-kind">
+                <option value="">No deposit terms</option>
+                <option value="percent">Percentage upfront</option>
+                <option value="fixed">Fixed amount upfront</option>
+              </select>
+            </label>
+            <label id="quote-deposit-percent-field" hidden>Deposit (% of order total)
+              <input id="quote-deposit-percent" type="number" min="0.01" max="99.99" step="0.01" value="50" required disabled>
+            </label>
+            <label id="quote-deposit-fixed-field" hidden>Deposit amount ($)
+              <input id="quote-deposit-fixed" type="number" min="0.01" step="0.01" required disabled>
+            </label>
+            <p class="hint wide" id="quote-deposit-summary" role="status" hidden></p>
             <div class="wide">
               <label>Product photo<input id="quote-photo-file" type="file" accept="image/jpeg,image/png,image/webp"></label>
               <div id="quote-photo-preview" class="photo-preview" hidden>
@@ -253,6 +270,24 @@
         <div class="actions"><button>Save machine profile</button></div>
       </form>
     </section>
+    <section id="customers-view" class="panel" hidden aria-labelledby="customers-heading">
+      <h1 id="customers-heading">Customers</h1>
+      <form id="customer-form">
+        <div class="fields">
+          <label>Name<input name="name" required maxlength="120"></label>
+          <label>Email<input name="email" type="email" maxlength="160"></label>
+          <label>Phone<input name="phone" type="tel" maxlength="50"></label>
+        </div>
+        <label class="check-label"><input type="checkbox" name="marketing">Customer opted in to marketing email</label>
+        <div class="actions">
+          <button id="save-customer">Add customer</button>
+          <button type="button" id="cancel-customer" hidden>Cancel edit</button>
+          <button type="button" id="export-marketing-customers">Export opted-in contacts</button>
+        </div>
+      </form>
+      <label>Find a customer<input id="customer-search" type="search" placeholder="Name, email, or phone"></label>
+      <div id="customer-list"></div>
+    </section>
     <section id="saved-view" class="panel" hidden aria-labelledby="saved-heading">
       <h1 id="saved-heading">Saved work</h1>
       <p class="hint">Data stays in this browser. Export a backup to keep a portable copy.</p>
@@ -285,6 +320,7 @@
       <div class="actions customer-toolbar">
         <button type="button" id="back-from-customer">Back</button>
         <a id="email-receipt" class="button-link" hidden>Open email draft</a>
+        <button type="button" id="email-receipt-pdf" hidden>Email draft with PDF</button>
         <button type="button" id="print-customer-quote">Print / Save as PDF</button>
       </div>
       <article class="customer-paper panel">
@@ -328,6 +364,27 @@
       </article>
     </section>
   </main>
+  <dialog id="completed-shipping-dialog" aria-labelledby="completed-shipping-heading">
+    <form id="completed-shipping-form">
+      <h2 id="completed-shipping-heading">Additional shipping charge</h2>
+      <p class="hint">Add shipping to the customer’s outstanding balance. The original quote and prior receipts are preserved.</p>
+      <div class="fields">
+        <label class="wide">Additional shipping ($)<input name="shipping" type="number" min="0" step="0.01" required></label>
+      </div>
+      <p id="completed-shipping-error" class="hint loss" role="status" hidden></p>
+      <div class="actions">
+        <button type="button" id="cancel-completed-shipping">Cancel</button>
+        <button>Save shipping charge</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="quote-receipts-dialog" aria-labelledby="quote-receipts-heading">
+    <form method="dialog">
+      <h2 id="quote-receipts-heading">Payment receipts</h2>
+      <div id="quote-receipts-list" class="stock-fields"></div>
+      <div class="actions"><button autofocus>Close</button></div>
+    </form>
+  </dialog>
   <template id="shipping-destination-row">
     <fieldset class="cost-row">
       <legend class="sr-only"></legend>
@@ -340,6 +397,31 @@
       <div class="actions"><button type="button" class="remove-destination">Remove destination</button></div>
     </fieldset>
   </template>
+  <dialog id="payment-request-dialog" aria-labelledby="payment-request-heading">
+    <form id="payment-request-form">
+      <h2 id="payment-request-heading">Payment request</h2>
+      <div class="fields">
+        <label class="wide">Amount to request
+          <select name="kind">
+            <option value="balance">Full outstanding balance</option>
+            <option value="percent">Deposit as a percentage</option>
+            <option value="fixed">Fixed deposit amount</option>
+          </select>
+        </label>
+        <label class="wide" id="deposit-percent-field" hidden>Percent of order total
+          <input name="percent" type="number" min="0.01" max="99.99" step="0.01" value="50" required disabled>
+        </label>
+        <label class="wide" id="deposit-fixed-field" hidden>Deposit amount ($)
+          <input name="fixed" type="number" min="0.01" step="0.01" required disabled>
+        </label>
+      </div>
+      <p id="payment-request-summary" class="hint" role="status"></p>
+      <div class="actions">
+        <button type="button" id="cancel-payment-request">Cancel</button>
+        <button id="preview-payment-request">Preview request</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="quote-payment-dialog" aria-labelledby="quote-payment-heading">
     <form id="quote-payment-form">
       <h2 id="quote-payment-heading">Record payment</h2>

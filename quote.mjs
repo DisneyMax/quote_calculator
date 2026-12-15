@@ -154,12 +154,14 @@ export function solvePrice(quote, targetBasisPoints) {
 export function quoteWorkflowStage(quote) {
   if (!quote.final) return "draft";
   if (quote.completedAt || quote.stockRecordedAt) return "completed";
-  return quote.acceptedAt ? "accepted" : "ready";
+  if (quote.acceptedAt) return "accepted";
+  return quote.sentAt ? "sent" : "ready";
 }
 
 export function advanceQuoteWorkflow(quote, next, date = new Date().toISOString()) {
   const stage = quoteWorkflowStage(quote);
-  if (stage === "ready" && next === "accepted") return { ...quote, acceptedAt: date };
+  if (stage === "ready" && next === "sent") return { ...quote, sentAt: date };
+  if ((stage === "ready" || stage === "sent") && next === "accepted") return { ...quote, acceptedAt: date };
   if (stage === "accepted" && next === "completed") return { ...quote, completedAt: date };
   throw new RangeError("This quote cannot move to that status.");
 }
