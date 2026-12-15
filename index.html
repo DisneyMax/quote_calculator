@@ -15,9 +15,9 @@
   <main>
     <nav class="workspace-nav" aria-label="Workspace">
       <button type="button" data-view="quote-view" aria-pressed="true">Quote</button>
+      <button type="button" data-view="saved-view" aria-pressed="false">Saved work</button>
       <button type="button" data-view="library-view" aria-pressed="false">Material library</button>
       <button type="button" data-view="rates-view" aria-pressed="false">Shop rates</button>
-      <button type="button" data-view="saved-view" aria-pressed="false">Saved work</button>
       <button type="button" data-view="customers-view" aria-pressed="false">Customers</button>
       <button type="button" data-view="plan-view" aria-pressed="false">Monthly plan</button>
     </nav>
@@ -25,48 +25,59 @@
     <div id="quote-view">
     <div class="page-heading">
       <div><h1>Quote calculator</h1><p>Price an order from your materials, shop time, and selling costs.</p></div>
-      <div class="actions"><button type="button" id="new-quote">New quote</button><button type="button" id="load-sample">Load sample quote</button></div>
+      <div class="actions"><button type="button" id="new-quote" class="primary-action">New quote</button><details class="secondary-actions"><summary>More quote actions</summary><button type="button" id="load-sample">Load sample quote</button></details></div>
     </div>
     <form id="quote-form" class="layout">
+      <div class="mobile-quote-totals">
+        <a href="#summary-heading">Quote summary</a>
+        <dl>
+          <div><dt>Customer total</dt><dd id="mobile-total"></dd></div>
+          <div><dt>Estimated profit</dt><dd id="mobile-profit"></dd></div>
+          <div><dt>Margin</dt><dd id="mobile-margin"></dd></div>
+        </dl>
+        <p id="mobile-target-status"></p>
+      </div>
       <div class="editor">
-        <section class="panel" aria-labelledby="product-recipe-heading">
-          <h2 id="product-recipe-heading">Product recipes</h2>
-          <div class="inline-controls">
-            <label>Saved product<select id="pick-product"></select></label>
-            <button type="button" id="start-product-quote" disabled>Start quote</button>
-            <button type="button" id="save-product-recipe">Save or update recipe</button>
-          </div>
-        </section>
         <section class="panel" aria-labelledby="order-heading">
           <h2 id="order-heading">Order details</h2>
           <div class="fields">
             <label class="wide">Product<input id="product" value="Buttero luggage tag"></label>
             <label>Items in the order<input id="quantity" type="number" min="1" step="1" value="1" required></label>
             <label>Price per item ($)<input id="price" type="number" min="0" step="0.01" value="0" required></label>
-            <label>Channel<input id="channel" value="Direct"></label>
             <label>Target margin (%)<input id="target" type="number" min="0" max="99.99" step="0.01" value="50" required></label>
             <button type="button" id="solve-price">Use suggested price</button>
           </div>
-          <p class="hint" id="suggested-price"></p>
+          <p class="hint" id="suggested-price" role="status"></p>
+          <label class="check-label" id="zero-cost-field" hidden><input id="allow-zero-cost" type="checkbox">Suggest a price with zero production cost</label>
           <details id="batch-settings" class="quote-options">
             <summary id="batch-summary">Batch settings (optional)</summary>
-            <p class="hint">Use batches when you repeat a setup or expect some pieces to be rejected. For example, start 12 pieces to get 10 good pieces.</p>
+            <p class="hint">Use batches when you repeat a setup or expect some items to be rejected. For example, start 12 items to get 10 good items.</p>
             <label class="check-label"><input id="use-batches" type="checkbox">Calculate production in batches</label>
             <div class="fields" id="batch-fields" hidden>
-              <label>Pieces started per batch<input id="started" type="number" min="1" step="1" value="1" required disabled></label>
-              <label>Good pieces expected per batch<input id="sellable" type="number" min="1" step="1" value="1" required disabled></label>
-              <label id="partial-field" hidden>Pieces started in the last partial batch (optional)<input id="partial" type="number" min="1" step="1" placeholder="Use a full batch" disabled></label>
+              <label>Items started per batch<input id="started" type="number" min="1" step="1" value="1" required disabled></label>
+              <label>Good items expected per batch<input id="sellable" type="number" min="1" step="1" value="1" required disabled></label>
+              <label id="partial-field" hidden>Items started in the last partial batch (optional)<input id="partial" type="number" min="1" step="1" placeholder="Use a full batch" disabled></label>
             </div>
-            <p class="hint" id="partial-help" hidden>For an order of 13 with 10 good pieces per batch, the last batch needs 3 good pieces. If you plan to start 4 to get those 3, enter 4 here. Leave it blank to price a full second batch.</p>
+            <p class="hint" id="partial-help" hidden>For an order of 13 with 10 good items per batch, the last batch needs 3 good items. If you plan to start 4 to get those 3, enter 4 here. Leave it blank to price a full second batch.</p>
           </details>
           <p class="hint" id="runs" hidden></p>
         </section>
-        <section class="panel" aria-labelledby="recipe-heading">
-          <div class="panel-heading"><h2 id="recipe-heading">Production recipe</h2><button type="button" id="add-row">+ Custom cost</button></div>
+        <section class="panel" aria-labelledby="product-recipe-heading">
+          <h2 id="product-recipe-heading">Start from a saved recipe (optional)</h2>
           <div class="inline-controls">
+            <label>Saved product<select id="pick-product"></select></label>
+            <button type="button" id="start-product-quote" disabled>Load recipe</button>
+            <button type="button" id="save-product-recipe">Save as recipe</button>
+          </div>
+          <p id="active-recipe" class="hint" role="status"></p>
+        </section>
+        <section class="panel" aria-labelledby="recipe-heading">
+          <div class="panel-heading"><h2 id="recipe-heading">Production recipe</h2><button type="button" id="add-row">Add custom cost</button></div>
+          <div class="inline-controls">
+            <label>Search materials and rates<input id="quote-material-search" type="search" aria-controls="pick-material"></label>
             <label>Material or shop rate<select id="pick-material"><option value="">Select a material or shop rate</option></select></label>
-            <button type="button" id="add-material" disabled>Add to quote</button>
-            <button type="button" id="refresh-rates">Refresh saved rates</button>
+            <button type="button" id="add-material" disabled>Add cost</button>
+            <button type="button" id="refresh-rates">Review current rates</button>
           </div>
           <p class="hint recipe-hint" id="cost-scope-hint"></p>
           <p class="hint recipe-hint">Use matching units for the amount used and the rate. For example, an hourly rate covers 60 minutes.</p>
@@ -78,33 +89,52 @@
         </section>
         <section class="panel" aria-labelledby="selling-heading">
           <h2 id="selling-heading">Selling costs and adjustments</h2>
+          <h3>Customer charges</h3>
           <div class="fields">
             <label>Setup charge ($)<input id="setup" type="number" min="0" step="0.01" value="20" required></label>
             <label>Order discount ($)<input id="discount" type="number" min="0" step="0.01" value="0" required></label>
-            <label>Seller-paid shipping ($)<input id="shipping" type="number" min="0" step="0.01" value="9" required></label>
             <label>Shipping charged to customer ($)<input id="shipping-charge" type="number" min="0" step="0.01" value="0" required></label>
+          </div>
+          <h3>Shop costs and fees</h3>
+          <div class="fields">
+            <label>Seller-paid shipping ($)<input id="shipping" type="number" min="0" step="0.01" required></label>
+            <label>Sales channel<select id="channel-preset" aria-describedby="channel-assumptions">
+              <option value="direct">Direct · no fees</option>
+              <option value="card">Card payment · example fees</option>
+              <option value="custom">Custom</option>
+            </select></label>
+            <label id="channel-name-field">Channel name<input id="channel" value="Direct"></label>
             <label>Percentage fee (%)<input id="fee" type="number" min="0" max="100" step="0.01" value="3" required></label>
             <label>Fixed order fee ($)<input id="fixed" type="number" min="0" step="0.01" value="0.30" required></label>
           </div>
+          <p class="hint" id="channel-assumptions"></p>
           <label class="check-label"><input id="multi-shipping" type="checkbox">Ship to multiple addresses</label>
           <div id="shipping-destinations" hidden>
             <p class="hint">Destination labels appear on the quote and receipts. Street addresses stay in the order editor.</p>
-            <div id="shipping-destination-rows"></div>
+            <p id="shipping-destination-summary" class="hint"></p><div id="shipping-destination-rows"></div>
             <div class="actions"><button type="button" id="add-destination">Add destination</button></div>
           </div>
         </section>
         <section class="panel" aria-labelledby="customer-fields-heading">
-          <h2 id="customer-fields-heading">Customer quote details</h2>
-          <p class="hint">The quote date defaults to today. Add the other details as needed.</p>
-          <div class="fields">
+          <h2 id="customer-fields-heading">Customer</h2>
+          <div class="fields quote-customer-picker-fields">
+            <label>Search saved customers<input id="quote-customer-search" type="search" aria-controls="quote-customer-picker"></label>
             <label>Saved customer<select id="quote-customer-picker"></select></label>
-            <button type="button" id="save-quote-customer">Save as customer</button>
-            <label>Customer name<input id="quote-customer" maxlength="120"></label>
-            <label>Customer email<input id="quote-email" type="email" maxlength="160"></label>
-            <label>Customer phone<input id="quote-phone" type="tel" maxlength="50"></label>
-            <label>Quote reference<input id="quote-reference" maxlength="60"></label>
+          </div>
+          <div class="fields quote-customer-contact-fields">
+            <label>Customer name (optional)<input id="quote-customer" maxlength="120"></label>
+            <label>Email (optional)<input id="quote-email" type="email" maxlength="160"></label>
+            <label>Phone (optional)<input id="quote-phone" type="tel" maxlength="50"></label>
+          </div>
+          <button type="button" id="save-quote-customer" hidden>Add to customer list</button>
+          <p id="quote-customer-link-status" class="hint" role="status"></p>
+        </section>
+        <section class="panel" aria-labelledby="quote-details-heading">
+          <h2 id="quote-details-heading">Quote details</h2>
+          <div class="fields">
+            <label>Order reference (optional)<input id="quote-reference" maxlength="60"></label>
             <label>Quote date<input id="quote-issued" type="date" required></label>
-            <label>Valid through<input id="quote-expiration" type="date"></label>
+            <label>Valid through (optional)<input id="quote-expiration" type="date"></label>
             <div class="wide">
               <label>Item description<textarea id="quote-description" rows="3" maxlength="600"></textarea></label>
               <button type="button" id="generate-quote-description">Generate from materials</button>
@@ -115,7 +145,7 @@
               <button type="button" id="generate-quote-included">Generate from recipe</button>
               <p id="quote-included-status" class="hint" role="status" hidden></p>
             </div>
-            <label class="wide">Lead time<input id="quote-lead-time" maxlength="180" placeholder="e.g. 5–7 business days after proof approval"></label>
+            <label class="wide">Lead time and start condition (optional)<input id="quote-lead-time" maxlength="180" placeholder="e.g. 5–7 business days after proof approval"></label>
             <label>Deposit terms
               <select id="quote-deposit-kind">
                 <option value="">No deposit terms</option>
@@ -131,9 +161,9 @@
             </label>
             <p class="hint wide" id="quote-deposit-summary" role="status" hidden></p>
             <div class="wide">
-              <label>Product photo<input id="quote-photo-file" type="file" accept="image/jpeg,image/png,image/webp"></label>
+              <label>Prototype photo for quote (optional)<input id="quote-photo-file" type="file" accept="image/jpeg,image/png,image/webp"></label>
               <div id="quote-photo-preview" class="photo-preview" hidden>
-                <img id="quote-photo-thumbnail" alt="Product photo preview">
+                <img id="quote-photo-thumbnail" alt="Prototype photo preview">
                 <button type="button" id="remove-quote-photo">Remove photo</button>
               </div>
               <p id="quote-photo-status" class="hint" role="status" hidden></p>
@@ -143,33 +173,38 @@
       </div>
       <aside class="summary" aria-labelledby="summary-heading">
         <div class="summary-top">
-          <h2 id="summary-heading">Quote summary</h2>
+          <h2 id="summary-heading" tabindex="-1">Quote summary</h2>
           <p id="product-summary"></p>
           <div class="total-label">Customer total</div>
           <output id="total" class="total"></output>
         </div>
         <div class="summary-body">
           <p id="error" role="status" hidden></p>
-          <dl>
-            <div><dt>Order revenue</dt><dd id="revenue"></dd></div>
-            <div><dt>Production</dt><dd id="production"></dd></div>
-            <div><dt>Seller-paid shipping</dt><dd id="shipping-total"></dd></div>
-            <div><dt>Selling fees</dt><dd id="fees"></dd></div>
-          </dl>
-          <dl class="profit">
-            <div><dt>Order profit</dt><dd id="profit"></dd></div>
-            <div><dt>Profit per unit</dt><dd id="unit-profit"></dd></div>
+          <dl class="quote-headline-profit">
+            <div><dt>Estimated profit</dt><dd id="profit"></dd></div>
             <div><dt>Actual margin</dt><dd id="margin"></dd></div>
           </dl>
           <p class="hint" id="target-status"></p>
           <div class="actions">
+            <button type="button" id="save-quote">Save draft</button>
+            <button type="button" id="finalize-quote" class="primary-action">Finalize for customer</button>
             <button type="button" id="preview-customer-quote">Preview customer quote</button>
-            <button type="button" id="preview-detailed-quote">Preview detailed quote</button>
-            <button type="button" id="save-quote">Save quote</button>
-            <button type="button" id="finalize-quote">Finalize for customer</button>
-            <button type="button" id="quote-csv">Export CSV</button>
           </div>
-          <p id="quote-save-status" class="hint" role="status" hidden></p>
+          <p id="quote-save-status" class="hint" role="status"></p>
+          <details class="secondary-actions quote-breakdown">
+            <summary>Cost breakdown and exports</summary>
+            <dl>
+              <div><dt>Order revenue</dt><dd id="revenue"></dd></div>
+              <div><dt>Production cost</dt><dd id="production"></dd></div>
+              <div><dt>Seller-paid shipping</dt><dd id="shipping-total"></dd></div>
+              <div><dt>Selling fees</dt><dd id="fees"></dd></div>
+              <div><dt>Profit per item</dt><dd id="unit-profit"></dd></div>
+            </dl>
+            <div class="actions">
+              <button type="button" id="preview-detailed-quote">Preview internal estimate</button>
+              <button type="button" id="quote-csv">Export CSV</button>
+            </div>
+          </details>
         </div>
       </aside>
     </form>
@@ -177,22 +212,28 @@
     <section id="library-view" class="panel" hidden aria-labelledby="library-heading">
       <h1 id="library-heading" tabindex="-1">Material library</h1>
       <p class="hint">Track stock in the same unit you use in recipes. Quotes estimate usage without changing stock on hand.</p>
+      <div class="inline-controls">
+        <label>Search materials<input id="material-search" type="search" placeholder="Name, supplier, or SKU"></label>
+        <label>Stock filter<select id="material-stock-filter"><option value="all">All materials</option><option value="low">Low stock</option><option value="available">In stock</option></select></label>
+      </div>
+      <div class="actions"><button type="button" id="open-material-form" class="primary-action">Add material</button></div>
       <details class="import-panel" id="material-import-panel">
         <summary>Import materials</summary>
         <p class="hint">Choose a Rocky Mountain Leather Supply or BuckleGuy order confirmation, a BuckleGuy invoice, or a material CSV or JSON file. Review the rows and choose whether to update matching materials.</p>
         <div class="actions">
-          <label class="file-control">Order or material files<input id="material-import-files" type="file" accept=".pdf,.csv,.json" multiple></label>
+          <label class="file-control">Order PDF, material CSV, or JSON<input id="material-import-files" type="file" accept=".pdf,.csv,.json" multiple></label>
           <button type="button" id="material-import-template">Download CSV template</button>
         </div>
         <p class="hint" id="material-import-status" role="status" hidden></p>
-        <div id="material-import-list"></div>
+        <div id="material-import-list" aria-busy="false"></div>
         <div class="actions" id="material-import-actions" hidden>
           <button type="button" id="save-material-import">Save imported materials</button>
           <button type="button" id="discard-material-import">Discard import drafts</button>
         </div>
         <p class="hint" id="material-import-save-status" role="status" hidden></p>
       </details>
-      <form id="material-form">
+      <form id="material-form" hidden>
+        <h2>Material details</h2>
         <p id="material-import-edit" class="hint" hidden></p>
         <div class="fields">
           <label>Material name<input name="name" required maxlength="120"></label>
@@ -207,8 +248,15 @@
               <option value="packaging" data-unit="pieces">Packaging</option>
             </select>
           </label>
-          <label>Unit<input name="unit" placeholder="pieces, grams, sq ft" required maxlength="30"></label>
+          <label>Unit<select id="material-unit-choice">
+            <option value="pieces">Pieces</option><option value="sq ft">Square feet</option><option value="meters">Meters</option>
+            <option value="grams">Grams</option><option value="sheets">Sheets</option><option value="custom">Custom</option>
+          </select></label>
+          <label id="material-custom-unit">Custom unit<input name="unit" required maxlength="30"></label>
           <label id="material-weight-field" hidden>Leather weight (oz)<input name="weight" type="number" min="1" max="16" step="0.5" disabled></label>
+          </div>
+        <h3>Purchase cost and stock</h3>
+        <div class="fields">
           <label>Purchase cost ($)<input name="cost" type="number" min="0" step="0.01" required></label>
           <label><span id="purchase-quantity-label">Usable quantity purchased</span><input name="purchase" type="number" min="0.000001" step="0.000001" required></label>
           <label id="leather-cut-field" hidden>Cut or size<input name="cut" placeholder="e.g. 1/4 hide" maxlength="60" disabled></label>
@@ -233,86 +281,116 @@
           <label>Low-stock threshold<input name="lowStock" type="number" min="0" step="0.000001" placeholder="Optional"></label>
           <label>Material photo<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
         </div>
+        <p class="hint" id="material-unit-cost" role="status"></p>
         <p class="hint" id="leather-range-hint" hidden>Quotes use the lower end of the range to calculate cost. Enter stock on hand separately.</p>
         <div id="material-photo-preview" class="photo-preview" hidden>
           <img id="material-photo" alt="Material photo preview">
           <button type="button" id="remove-material-photo">Remove photo</button>
         </div>
-        <div class="actions"><button id="material-submit">Add material</button><button type="button" id="cancel-material" hidden>Cancel edit</button></div>
+        <div class="actions"><button id="material-submit">Add material</button><button type="button" id="cancel-material">Cancel</button></div>
       </form>
-      <div class="inline-controls">
-        <label>Search materials<input id="material-search" type="search" placeholder="Name, supplier, or SKU"></label>
-        <label>Stock filter<select id="material-stock-filter"><option value="all">All materials</option><option value="low">Low stock</option><option value="available">In stock</option></select></label>
-      </div>
       <div id="materials"></div>
     </section>
     <section id="rates-view" class="panel" hidden aria-labelledby="rates-heading">
       <h1 id="rates-heading">Shop rates</h1>
+      <p class="hint">New quote lines and newly loaded recipes use current rates. Review rate changes before applying them to a draft. Ready-to-send and issued quotes keep their saved rates unless you explicitly edit a ready-to-send quote.</p>
       <form id="shop-rates-form">
         <div class="fields">
           <label>Owner labor ($/hour)<input name="owner" type="number" min="0" step="0.01" placeholder="Set your hourly rate"></label>
           <label>Electricity ($/kWh)<input name="electricity" type="number" min="0" step="0.01" required></label>
         </div>
-        <div class="actions"><button>Save shop rates</button></div>
+        <div class="actions"><button class="primary-action">Save shop rates</button></div>
+        <p id="shop-rates-status" role="status"></p>
       </form>
-      <h2>Machine profiles</h2>
-      <p class="hint">Use average running watts. Maintenance and replacement costs are optional.</p>
+      <div class="panel-heading"><h2>Machine profiles</h2><button id="add-machine" type="button">Add machine</button></div>
+      <p class="hint">Use the machine’s average electrical input while running. For a laser, use wall power draw. The rated optical output is a different measurement.</p>
       <form id="machine-rate-form">
         <div class="fields">
           <label>Machine<select name="profile"></select></label>
           <label>Machine name<input name="label" maxlength="90" required></label>
-          <label>Average running watts<input name="watts" type="number" min="0" step="1" required></label>
+          <label>Average electrical input (W)<input name="watts" type="number" min="0" step="1" required></label>
           <label>Maintenance ($/hour)<input name="maintenance" type="number" min="0" step="0.01" required></label>
           <label>Replacement cost ($)<input name="replacement" type="number" min="0" step="0.01" required></label>
           <label>Expected lifetime (hours)<input name="lifetime" type="number" min="0" step="1" required></label>
         </div>
         <p class="hint" id="machine-rate-preview" role="status"></p>
         <div class="actions"><button>Save machine profile</button></div>
+        <p id="machine-save-status" role="status"></p>
       </form>
     </section>
     <section id="customers-view" class="panel" hidden aria-labelledby="customers-heading">
       <h1 id="customers-heading">Customers</h1>
-      <form id="customer-form">
+      <div class="inline-controls">
+        <label>Search customers<input id="customer-search" type="search" placeholder="Name, email, or phone"></label>
+        <button type="button" id="open-customer-form" class="primary-action">Add customer</button>
+      </div>
+      <form id="customer-form" hidden>
         <div class="fields">
-          <label>Name<input name="name" required maxlength="120"></label>
-          <label>Email<input name="email" type="email" maxlength="160"></label>
-          <label>Phone<input name="phone" type="tel" maxlength="50"></label>
+          <label>Name (required)<input name="name" required maxlength="120"></label>
+          <label>Email (optional)<input name="email" type="email" maxlength="160" aria-describedby="customer-email-feedback"><span id="customer-email-feedback" class="quote-field-error" role="status"></span></label>
+          <label>Phone (optional)<input name="phone" type="tel" maxlength="50"></label>
         </div>
-        <label class="check-label"><input type="checkbox" name="marketing">Customer opted in to marketing email</label>
+        <fieldset class="marketing-preference">
+          <legend>Marketing preference</legend>
+          <label class="check-label"><input type="checkbox" name="marketing">Customer opted in to marketing email</label>
+        </fieldset>
         <div class="actions">
           <button id="save-customer">Add customer</button>
-          <button type="button" id="cancel-customer" hidden>Cancel edit</button>
-          <button type="button" id="export-marketing-customers">Export opted-in contacts</button>
+          <button type="button" id="cancel-customer">Cancel</button>
         </div>
       </form>
-      <label>Find a customer<input id="customer-search" type="search" placeholder="Name, email, or phone"></label>
+      <p id="customer-save-status" class="hint" role="status"></p>
       <div id="customer-list"></div>
+      <details class="secondary-actions">
+        <summary>Marketing export</summary>
+        <p id="marketing-eligible" class="hint"></p>
+        <button type="button" id="export-marketing-customers">Export opted-in contacts</button>
+      </details>
     </section>
     <section id="saved-view" class="panel" hidden aria-labelledby="saved-heading">
       <h1 id="saved-heading">Saved work</h1>
-      <p class="hint">Data stays in this browser. Export a backup to keep a portable copy.</p>
-      <div class="actions"><button type="button" id="export-backup">Export JSON backup</button><label class="file-control">Import backup and merge<input id="import-backup" type="file" accept=".json,application/json"></label></div>
-      <h2 id="saved-quotes-heading" tabindex="-1">Quote checklist</h2>
+      <h2 id="saved-quotes-heading" tabindex="-1">Quotes and jobs</h2>
+      <div class="fields" id="saved-quote-filters">
+        <label>Search quotes and jobs<input id="saved-quote-search" type="search" placeholder="Product, customer, or reference"></label>
+        <label>Stage<select id="saved-quote-stage"><option value="">All stages</option><option value="draft">Draft</option><option value="ready">Ready to send</option><option value="sent">Sent</option><option value="accepted">Accepted</option><option value="completed">Completed</option></select></label>
+        <label>Payment<select id="saved-quote-payment"><option value="">Any payment status</option><option value="due">Balance due</option><option value="paid">Paid in full</option></select></label>
+        <label>Job actuals<select id="saved-quote-actuals"><option value="">Any actuals status</option><option value="pending">Actuals pending</option><option value="recorded">Actuals recorded</option></select></label>
+      </div>
+      <p id="payment-filter-feedback" class="hint payment-confirmation" hidden></p>
+      <div id="payment-announcement" class="sr-only" role="status"></div>
       <div id="saved-quotes"></div>
       <h2>Monthly plans</h2>
       <div id="saved-plans"></div>
+      <details class="secondary-actions" id="data-backup">
+        <summary>Data &amp; backup</summary>
+      <p class="hint">Data stays in this browser. Export a backup to keep a portable copy.</p>
+      <div class="actions"><button type="button" id="export-backup">Export JSON backup</button><label class="file-control">Choose backup to review<input id="import-backup" type="file" accept=".json,application/json"></label></div>
+        <p id="backup-feedback" class="hint" role="status"></p>
+      </details>
     </section>
     <section id="plan-view" class="panel" hidden aria-labelledby="plan-heading">
       <div class="panel-heading"><h1 id="plan-heading">Monthly plan</h1><button type="button" id="new-plan">New plan</button></div>
       <p class="hint">Use saved quotes as order types. Order counts apply each quote’s own quantity, channel fees, and setup.</p>
       <form id="plan-form">
-        <div class="fields">
-          <label>Plan name<input id="plan-name" value="Monthly plan" required></label>
-          <label>Other overhead ($)<input id="overhead" type="number" min="0" step="0.01" value="0" required></label>
-          <label>Shared selling costs ($)<input id="marketing" type="number" min="0" step="0.01" value="0" required></label>
-          <label>Owner admin hours per month<input id="admin" type="number" min="0" step="any" value="0" required></label>
-          <label>Owner admin rate ($/hour)<input id="admin-rate" type="number" min="0" step="0.01" value="0" required></label>
-          <label>Savings (% of revenue)<input id="savings" type="number" min="0" max="100" step="0.01" value="0" required></label>
-          <label>Tax reserve (% of positive operating profit)<input id="reserve" type="number" min="0" max="100" step="0.01" value="0" required></label>
-        </div>
         <div class="inline-controls"><label>Saved quote<select id="plan-quote"></select></label><button type="button" id="add-plan-order">Add order type</button></div>
+        <p id="plan-empty" class="hint"></p>
         <div id="plan-orders"></div>
-        <div class="actions"><button>Save plan</button><button type="button" id="plan-csv">Export CSV</button></div>
+        <dl id="plan-overview" class="plan-overview"></dl>
+        <div class="fields"><label>Plan name<input id="plan-name" value="Monthly plan" required></label></div>
+        <details class="secondary-actions" open>
+          <summary>Monthly costs and reserves</summary>
+          <div class="fields">
+            <label>Other overhead ($)<input id="overhead" type="number" min="0" step="0.01" value="0" required></label>
+            <label>Shared selling costs ($)<input id="marketing" type="number" min="0" step="0.01" value="0" required></label>
+            <label>Owner admin hours per month<input id="admin" type="number" min="0" step="any" value="0" required></label>
+            <label>Owner admin rate ($/hour)<input id="admin-rate" type="number" min="0" step="0.01" value="0" required></label>
+            <div class="hint">Owner admin cost <output id="plan-admin-cost"></output></div>
+            <label>Savings (% of revenue)<input id="savings" type="number" min="0" max="100" step="0.01" value="0" required></label>
+            <label>Tax reserve (% of positive operating profit)<input id="reserve" type="number" min="0" max="100" step="0.01" value="0" required></label>
+          </div>
+        </details>
+        <div class="actions"><button class="primary-action">Save plan</button><button type="button" id="plan-csv">Export CSV</button></div>
+        <p id="plan-save-status" class="hint" role="status"></p>
       </form>
       <div id="plan-result"></div>
     </section>
@@ -322,6 +400,9 @@
         <a id="email-receipt" class="button-link" hidden>Open email draft</a>
         <button type="button" id="email-receipt-pdf" hidden>Email draft with PDF</button>
         <button type="button" id="print-customer-quote">Print / Save as PDF</button>
+        <label id="receipt-photo-control" hidden>Finished product photo (optional)<input id="receipt-photo-file" type="file" accept="image/jpeg,image/png,image/webp"></label>
+        <button type="button" id="remove-receipt-photo" hidden>Remove finished product photo</button>
+        <p id="receipt-photo-status" class="hint" role="status"></p>
       </div>
       <article class="customer-paper panel">
         <header class="customer-header">
@@ -331,6 +412,7 @@
             <p id="customer-document-type">Quote</p>
           </div>
           <dl id="customer-quote-meta"></dl>
+          <p id="customer-preview-key"></p>
         </header>
         <figure id="customer-product-photo" hidden>
           <img id="customer-product-image" alt="">
@@ -366,12 +448,13 @@
   </main>
   <dialog id="completed-shipping-dialog" aria-labelledby="completed-shipping-heading">
     <form id="completed-shipping-form">
-      <h2 id="completed-shipping-heading">Additional shipping charge</h2>
+      <h2 id="completed-shipping-heading">Shipping charge for the customer</h2>
       <p class="hint">Add shipping to the customer’s outstanding balance. The original quote and prior receipts are preserved.</p>
       <div class="fields">
         <label class="wide">Additional shipping ($)<input name="shipping" type="number" min="0" step="0.01" required></label>
       </div>
       <p id="completed-shipping-error" class="hint loss" role="status" hidden></p>
+      <p id="completed-shipping-preview" class="hint" role="status"></p>
       <div class="actions">
         <button type="button" id="cancel-completed-shipping">Cancel</button>
         <button>Save shipping charge</button>
@@ -429,12 +512,14 @@
       <div class="fields">
         <label>Amount received ($)<input name="amount" type="number" min="0.01" step="0.01" required></label>
         <label>Payment date<input name="date" type="date" required></label>
-        <label>Payment method<input name="method" maxlength="60" placeholder="Optional"></label>
-        <label class="wide">Payment reference<input name="reference" maxlength="100" placeholder="Optional"></label>
+        <label>Payment method (optional)<input name="method" list="payment-methods" maxlength="60"><datalist id="payment-methods"><option value="Card"><option value="Cash"><option value="Bank transfer"><option value="Check"><option value="PayPal"></datalist></label>
+        <label class="wide">Payment reference (optional)<input name="reference" maxlength="100"></label>
       </div>
+      <p id="quote-payment-preview" class="hint" role="status"></p>
       <p id="quote-payment-error" class="hint loss" role="status" hidden></p>
       <div class="actions">
         <button type="button" id="cancel-quote-payment">Cancel</button>
+        <button type="button" id="use-full-payment-balance">Use full balance</button>
         <button>Record payment</button>
       </div>
     </form>
@@ -447,17 +532,27 @@
       <div class="actions"><button autofocus>Done</button></div>
     </form>
   </dialog>
+  <dialog id="quote-review-dialog" aria-labelledby="quote-review-heading">
+    <form method="dialog">
+      <h2 id="quote-review-heading"></h2>
+      <div id="quote-review-content"></div>
+      <div class="actions"><button value="cancel" autofocus>Cancel</button><button id="apply-quote-review" class="primary-action" value="apply">Apply</button></div>
+    </form>
+  </dialog>
   <dialog id="quote-usage-dialog" aria-labelledby="quote-usage-heading">
     <form id="quote-usage-form">
       <h2 id="quote-usage-heading">Record job actuals</h2>
       <p id="job-actual-instructions" class="hint">Enter totals for the whole job. Change what you used or how long you worked. Costs use the original quote’s rates.</p>
-      <div id="quote-usage-lines" class="stock-fields"></div>
+      <div class="table-scroll"><table class="actuals-table"><thead><tr>
+        <th scope="col">Cost item and unit</th><th scope="col">Quoted</th><th scope="col">Actual</th><th scope="col">Difference</th>
+      </tr></thead><tbody id="quote-usage-lines"></tbody></table></div>
       <label class="check-label" id="job-stock-option"><input type="checkbox" name="deduct-stock">Deduct linked materials from stock</label>
-      <p id="job-stock-note" class="hint" hidden></p>
+      <p id="job-stock-note" class="hint" hidden></p><div id="job-stock-preview" aria-live="polite"></div>
       <dl id="job-actual-totals" class="profit"></dl>
       <p id="quote-usage-error" class="hint loss" role="status" hidden></p>
       <div class="actions">
         <button type="button" id="cancel-quote-usage">Cancel</button>
+        <button type="button" id="edit-job-actuals" hidden>Correct actuals</button>
         <button id="save-job-actuals">Save job actuals</button>
         <button type="button" id="use-actual-recipe" hidden>Use actual quantities in recipe</button>
       </div>
@@ -488,13 +583,14 @@
       <h2 id="stock-heading">Record stock movement</h2>
       <p id="stock-material-description" class="hint"></p>
       <div class="stock-fields">
-        <label>Movement<select name="kind"><option value="receive">Receive stock</option><option value="use">Record usage</option><option value="adjust">Set stock count</option></select></label>
+        <label>Movement<select name="kind"><option value="receive">Receive stock</option><option value="use">Record usage</option><option value="adjust">Correct stock count</option></select></label>
         <label id="stock-order-field">Order<select name="order"></select></label>
         <label><span id="movement-quantity-label">Quantity</span><input name="amount" type="number" min="0.5" step="0.5" required></label>
         <label id="movement-upper-field" hidden>Upper estimate<input name="upper" type="number" min="0.000001" step="0.000001" disabled></label>
         <label id="movement-plus-field" class="check-label" hidden><input name="plus" type="checkbox" disabled>Upper estimate may be higher (+)</label>
         <label>Note<input name="note" maxlength="200" placeholder="Optional"></label>
       </div>
+      <p id="stock-preview" class="hint" role="status"></p>
       <p id="stock-error" class="hint loss" role="status" hidden></p>
       <div class="actions"><button type="button" id="cancel-stock">Cancel</button><button>Save stock movement</button></div>
     </form>
@@ -512,7 +608,7 @@
           <option value="sellableUnit">Per item delivered</option><option value="order">Once per order</option>
           <optgroup label="Batch costing"><option value="batch">Once per batch</option><option value="startedUnit">Per piece started (includes rejects)</option></optgroup>
         </select></label>
-        <label><span>Amount used</span><input data-field="usage" type="number" min="0" step="any" required></label>
+        <label><span>Amount used <small class="usage-unit"></small></span><input data-field="usage" type="number" min="0" step="any" required></label>
         <label><span>Rate cost ($)</span><input data-field="rateCost" type="number" min="0" step="0.01" required></label>
         <label>Quantity the rate covers<input data-field="rateUnits" type="number" min="0.000000001" step="any" required></label>
         <div class="row-amount"><span>Line total</span><output></output></div>

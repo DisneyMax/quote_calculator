@@ -70,7 +70,7 @@ export function imagePagesToPdf(pages, width, height) {
   return pdf;
 }
 
-export function renderReceiptPdf({ title, type, logo, sections }, createCanvas = () => document.createElement("canvas")) {
+export function renderReceiptPdf({ title, type, logo, photo, sections }, createCanvas = () => document.createElement("canvas")) {
   const width = 612;
   const height = 792;
   const margin = 42;
@@ -121,6 +121,13 @@ export function renderReceiptPdf({ title, type, logo, sections }, createCanvas =
     return [...lines, current];
   };
   start();
+  if (photo) {
+    const scale = Math.min(textWidth / photo.naturalWidth, 155 / photo.naturalHeight);
+    const photoWidth = photo.naturalWidth * scale;
+    const photoHeight = photo.naturalHeight * scale;
+    ctx.drawImage(photo, (width - photoWidth) / 2, y, photoWidth, photoHeight);
+    y += photoHeight + 22;
+  }
   for (const { heading, rows } of sections) {
     if (!rows.length) continue;
     if (y > 675) { finish(); start(); }
