@@ -74,10 +74,12 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 [hidden] { display: none !important; }
 .workspace-nav, .actions, .inline-controls { display: flex; flex-wrap: wrap; gap: 9px; align-items: end; }
 .workspace-nav { margin-bottom: 16px; }
-.workspace-nav button[aria-pressed="true"] { color: #fff; background: #30392d; border-color: #30392d; }
+.workspace-nav button[aria-selected="true"] { color: #fff; background: #30392d; border-color: #30392d; }
 .actions, .inline-controls { margin-block: 14px; }
 .inline-controls label { flex: 1 1 180px; }
 #workspace-status { margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--border); background: var(--paper); border-radius: 6px; }
+#workspace-revision-status:empty { margin: 0; }
+#workspace-revision-status:not(:empty) { margin-bottom: 16px; }
 .record { border-top: 1px solid var(--border); padding-block: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; overflow-wrap: anywhere; }
 .record p { color: var(--muted); margin-top: 4px; }
 .customer-history { flex: 1 0 100%; padding-inline-start: 12px; }
@@ -270,7 +272,9 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 #customer-preview-key:not(:empty) { margin-block: 12px; font-weight: 650; }
 
 #quote-usage-dialog, #quote-review-dialog { width: min(680px, calc(100% - 32px)); border: 1px solid var(--border); border-radius: 12px; padding: 22px; color: inherit; background: var(--paper); }
-#quote-review-dialog::backdrop { background: #252a2360; }
+#quote-review-dialog::backdrop, #workspace-conflict-dialog::backdrop { background: #252a2360; }
+#workspace-conflict-dialog { width: min(560px, calc(100% - 32px)); border: 1px solid var(--border); border-radius: 12px; padding: 22px; color: inherit; background: var(--paper); }
+#quote-review-content pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .table-scroll { overflow-x: auto; }
 .actuals-table { width: 100%; border-collapse: collapse; }
 .actuals-table :is(th, td) { padding: 6px; text-align: start; border-bottom: 1px solid var(--border); }
@@ -285,3 +289,62 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 .plan-overview dd { text-align: start; font-weight: 650; }
 .plan-order-summary { font-size: .875rem; }
 #plan-orders .record label { flex: 0 1 10rem; }
+#schedule-dialog { width: min(760px, 95vw); max-height: 90dvh; border: 1px solid var(--border); border-radius: 12px; padding: 22px; color: inherit; background: var(--paper); }
+#schedule-dialog::backdrop { background: #252a2360; }
+.schedule-group { display: flex; flex-wrap: wrap; gap: 12px; border: 1px solid var(--border); border-radius: 8px; margin: 14px 0; min-width: 0; }
+.schedule-group legend { font-weight: 650; }
+#schedule-preview { padding: 14px; margin-top: 16px; border-radius: 8px; background: #f5f3ee; line-height: 1.55; }
+#month-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; }
+#month-grid > strong { font-size: .85rem; color: var(--muted); text-align: center; }
+.calendar-day { min-height: 80px; border: 1px solid var(--border); border-radius: 6px; padding: 6px; font-size: .85rem; }
+.calendar-day[aria-current] { border-color: #30392d; background: #eef1e8; }
+.calendar-day button { display: block; text-align: start; width: 100%; margin-top: 4px; padding: 5px; font-size: .8rem; overflow-wrap: anywhere; }
+#calendar-agenda { display: grid; justify-items: start; gap: 6px; }
+#calendar-panel h3 { margin-block: 24px 8px; }
+@media (max-width: 680px) {
+  #month-grid { grid-template-columns: repeat(7,minmax(92px,1fr)); overflow-x: auto; }
+  #schedule-dialog .fields { grid-template-columns: repeat(auto-fit,minmax(min(100%,145px),1fr)); }
+}
+.book-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:12px;align-items:end;margin:1rem 0}
+#book-dialog {width:min(760px,94vw)}
+#book-rows .record {flex-wrap:wrap;overflow-wrap:anywhere}
+#book-rows button {white-space:normal;overflow-wrap:anywhere;max-width:100%}
+
+@media screen {
+  main {padding-block:16px}
+  .panel > h1, .page-heading h1 {font-size:clamp(1.85rem,3vw,2.6rem)}
+  .page-heading {margin-bottom:16px}
+  .workspace-nav {align-items:stretch;gap:6px}
+  .workspace-nav button {padding:9px 12px}
+  .inline-controls > *, .book-fields > *, .record > *, fieldset {min-width:0;max-width:100%}
+  :focus-visible {outline:3px solid #a04429; outline-offset:2px}
+  .quote-more summary {padding-block:9px}
+  .quote-delete-action {margin-top:8px}
+  #plan-result {max-width:none; margin-top:16px}
+  #plan-result details {border-top:1px solid var(--border)}
+  #plan-result dl div {padding:7px 4px; font-variant-numeric:tabular-nums}
+  #plan-result dl div:nth-child(odd) {background:#f5f3ee}
+  #book-summary {padding:14px;background:#eeede5;border-radius:8px;line-height:1.7;font-variant-numeric:tabular-nums}
+  #book-dialog {background:var(--paper);color:inherit;border:1px solid var(--border);border-radius:12px;max-height:90dvh}
+  #book-dialog::backdrop {background:#252a2360}
+  #book-source p {font-size:.9rem;line-height:1.5;margin-top:8px}
+  #book-error {color:#8e2c1b}
+  #book-form label:has(input[type=checkbox]) {display:flex;align-items:center}
+  #book-form input[type=checkbox] {width:18px;height:18px}
+  #book-rows .record-identity {flex:1 1 20rem}
+  #book-rows .actions {flex:1 1 16rem;justify-content:flex-end}
+  .record-identity > div {min-width:0}
+  #plan-costs fieldset {border:1px solid var(--border);border-radius:8px}
+  #plan-costs legend {font-weight:600}
+}
+@media screen and (max-width:600px) {
+  .panel-heading {flex-wrap:wrap}
+  #book-rows .actions {justify-content:flex-start}
+  .workspace-nav button {flex:1 0 auto}
+  .calendar-day button {min-height:40px}
+  .fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .fields label, .actions button, .inline-controls button {overflow-wrap:anywhere;max-width:100%}
+}
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after {scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}

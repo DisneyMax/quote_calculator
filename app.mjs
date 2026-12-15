@@ -1,7 +1,11 @@
+import {monthly} from "./forecast.mjs";
+import {attach, bundle, restoreDocuments, documentBytes, paymentRows, balanceAfter, mergeOrder, orderId, cash, validateEntry} from "./books.mjs";
+import { planSchedule, weeklyLoad, shiftDay, weekday } from "./calendar.mjs";
+import { createWorkspaceStore, emptyWorkspace, previewWorkspaceMerge, reviewWorkspaceChanges, validateWorkspace, WorkspaceConflict, workspaceKey } from "./workspace-store.mjs";
 import { advanceQuoteWorkflow, applyActualsToRecipe, calculateActualJob, calculateCutArea, calculateQuote, machineRate, quoteWorkflowStage, solvePrice } from "./quote.mjs";
 import { luggageTag } from "./examples/luggage-tag-data.mjs";
 import { applyImportedMaterial, importDocumentKey, matchesImport, materialSources, readMaterialImport } from "./material-import.mjs";
-import { applyQuoteUsage, canonicalStockUnit, belowStockThreshold, matchesMaterialSearch, quoteMaterialNeeds, receiptKey, recordStock } from "./inventory.mjs";
+import { applyQuoteUsage, canonicalStockUnit, convertMaterialUnit, convertStockQuantity, belowStockThreshold, matchesMaterialSearch, quoteMaterialNeeds, receiptKey, recordStock } from "./inventory.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("quote-form");
@@ -44,12 +48,17 @@ let materialPendingDelete = null;
 let stockMaterialId = null;
 let editingImport = null;
 let materialImports = [];
-const storageKey = "dacha-craft-workspace-v1";
-const emptyWorkspace = () => ({ version: 1, materials: [], quotes: [], plans: [], products: [], customers: [], shopRates: null });
-let workspace = emptyWorkspace();
+const store = createWorkspaceStore({
+  storage: { getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) },
+  locks: navigator.locks,
+  validate: validateBackup,
+});
+let workspaceSnapshot = { raw: null, data: emptyWorkspace() };
+let workspace = workspaceSnapshot.data;
+let pendingWorkspaceWrites = 0;
 try {
-  const stored = localStorage.getItem(storageKey);
-  if (stored) workspace = validateBackup(JSON.parse(stored));
+  workspaceSnapshot = store.read();
+  workspace = workspaceSnapshot.data;
 } catch {
   notify("Saved workspace could not be loaded. Your browser data has not been overwritten.");
   byId("workspace-status").dataset.storageBlocked = "true";
@@ -61,29 +70,93 @@ function notify(message) {
   status.textContent = message;
 }
 
-function persist(next, message) {
+async function persist(next, message) {
   if (byId("workspace-status").dataset.storageBlocked) throw new Error("Storage is unavailable. Existing browser data was preserved.");
+  const expected = workspaceSnapshot;
+  pendingWorkspaceWrites++;
   try {
-    localStorage.setItem(storageKey, JSON.stringify(next));
-  } catch (error) {
-    if (error.name === "QuotaExceededError") {
-      throw new Error("Browser storage is full. The change was not saved and existing records were preserved.");
+    try {
+      workspaceSnapshot = await store.save(expected, next);
+    } catch (error) {
+      if (!(error instanceof WorkspaceConflict) || byId("workspace-conflict-dialog").open) throw error;
+      const latest = store.read();
+      const review = reviewWorkspaceChanges(expected.data, next, latest.data);
+      if (!await confirmWorkspaceReapply(review)) throw error;
+      workspaceSnapshot = await store.save(latest, review.next);
     }
-    throw error;
+    workspace = workspaceSnapshot.data;
+  } finally {
+    pendingWorkspaceWrites--;
   }
-  workspace = next;
+  byId("workspace-revision-status").textContent = "";
   renderWorkspace();
   if (message) notify(message);
 }
 
+function workspaceRecordName(record, id) {
+  return record?.name || record?.input?.product || record?.input?.name || id || "Shop rates";
+}
+
+function confirmWorkspaceReapply({ changes }) {
+  const dialog = byId("workspace-conflict-dialog");
+  const conflict = changes.some(change => change.conflict);
+  byId("workspace-conflict-summary").textContent = conflict
+    ? "Another tab changed a record you are editing. Keep this form open and use the latest workspace to review and re-enter your edits."
+    : "The records you edited are unchanged in the latest workspace. Reapply your edits to keep the other tab’s changes.";
+  byId("workspace-conflict-records").replaceChildren(...changes.map(change => {
+    const name = change.key === "capacity" ? "Weekly capacity" : workspaceRecordName(change.edited ?? change.saved ?? change.original, change.id);
+    const row = element("li", name + (change.conflict ? " · changed in both versions" : " · ready to reapply"));
+    if (change.conflict) {
+      const latest = change.saved;
+      const details = latest?.input?.recipe && change.key === "quotes"
+        ? "Latest balance " + formatMoney(paymentBalance(orderPaymentTotal(latest), quotePayments(latest)))
+        : change.key === "materials" && latest ? "Latest stock " + quantityRange(latest.stock, latest.stockUpper, latest.stockPlus) + " " + latest.unit
+        : latest ? "The latest record has edits that need review." : "The record was removed in the latest workspace.";
+      row.append(element("p", details, "hint"));
+    }
+    return row;
+  }));
+  byId("reapply-workspace-changes").hidden = conflict || !changes.length;
+  dialog.returnValue = "";
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "reapply" && !conflict && changes.length > 0), { once: true });
+    dialog.showModal();
+  });
+}
+
 function safely(action) {
-  return (...args) => {
-    try { return action(...args); }
+  return async (...args) => {
+    try { return await action(...args); }
     catch (error) { notify(error.message); }
   };
 }
 
+window.addEventListener("storage", event => {
+  if (event.storageArea !== localStorage || (event.key !== workspaceKey && event.key !== null)) return;
+  const status = byId("workspace-revision-status");
+  try {
+    const incoming = store.read();
+    if (incoming.raw === workspaceSnapshot.raw) return;
+    const canRefresh = !pendingWorkspaceWrites && !openQuote && !openPlan && !materialImports.length &&
+      !document.querySelector("dialog[open]") && byId("material-form").hidden && byId("customer-form").hidden &&
+      (!byId("saved-view").hidden || !byId("library-view").hidden || !byId("books-view").hidden) && JSON.stringify(readQuote()) === savedEditorState;
+    if (canRefresh) {
+      workspaceSnapshot = incoming;
+      workspace = incoming.data;
+      byId("workspace-status").dataset.storageBlocked = "";
+      renderWorkspace();
+      status.textContent = "Quotes and jobs updated from another tab.";
+    } else {
+      status.textContent = "Quotes and jobs changed in another tab. Your current inputs are still here.";
+    }
+  } catch {
+    status.textContent = "New saved data could not be loaded. Your current inputs are still here.";
+  }
+});
+
 function showView(id) {
+  if (id === "books-view") renderBooks();
+  if (id === "plan-view" && !byId("calendar-panel").hidden) renderCalendar();
   if (id !== "customer-view") document.title = "Quote calculator | Dacha Craft";
   const status = byId("workspace-status");
   if (!status.dataset.storageBlocked) status.hidden = true;
@@ -95,7 +168,8 @@ function showView(id) {
   for (const button of document.querySelectorAll("[data-view]")) {
     const active = button.dataset.view === id;
     byId(button.dataset.view).hidden = !active;
-    button.setAttribute("aria-pressed", String(active));
+    button.setAttribute("aria-selected", String(active));
+    button.tabIndex=active?0:-1;
   }
   if (id === "quote-view") update();
   if (id === "rates-view") showShopRates();
@@ -252,6 +326,15 @@ function update() {
   syncBatchControls();
   syncQuoteDepositControls();
   const rows = Array.from(recipe.children);
+  const unitReview = byId("quote-unit-review");
+  const changedUnits = rows.filter(row => {
+    const snapshot = row.materialSnapshot;
+    const material = workspace.materials.find(item => item.id === snapshot?.id);
+    return material && canonicalStockUnit(material.unit) !== canonicalStockUnit(snapshot.unit);
+  });
+  unitReview.hidden = !changedUnits.length;
+  unitReview.textContent = changedUnits.length ? "The library unit changed for " + changedUnits.length +
+    (changedUnits.length === 1 ? " linked material." : " linked materials.") + " Open Review current rates to preview the conversion." : "";
   const error = byId("error");
   byId("product-summary").textContent = byId("product").value.trim() || "Untitled product";
   clearQuoteFieldErrors();
@@ -788,13 +871,20 @@ function renderQuoteMaterialPicker() {
     const group = element("optgroup");
     group.label = label;
     group.append(...rateIds.filter(id => (id === ownerRateId) === (label === "Labor rates"))
-      .map(id => new Option(shopRateCost(id).label, id)).filter(option => option.text.toLowerCase().includes(query)));
+      .map(id => {
+        const {label,rate}=shopRateCost(id);
+        return new Option(label+" · "+formatMoney(rate.cents*60/rate.units)+"/hour",id);
+      }).filter(option => option.text.toLowerCase().includes(query)));
     return group;
   });
   pickMaterial.replaceChildren(new Option("Select a material or shop rate", ""), ...groups.map(group => {
     const options = element("optgroup");
     options.label = group.label;
-    options.append(...group.items.filter(item => materialOptionLabel(item).toLowerCase().includes(query)).map(item => new Option(materialOptionLabel(item), item.id)));
+    for(const item of group.items){
+      const label=[materialOptionLabel(item),item.cut,quantityRange(item.stock,item.stockUpper,item.stockPlus)+" on hand",unitPrice(item)].filter(Boolean).join(" · ");
+      if(!query||label.toLowerCase().includes(query)||matchesMaterialSearch(item,group.label,materialSources(item),query.split(/\s+/)))
+        options.append(new Option(label,item.id));
+    }
     return options;
   }).filter(group => group.children.length), ...ratesByType.filter(group => group.children.length));
   if (rateIds.includes(previousMaterial) ||
@@ -804,6 +894,8 @@ function renderQuoteMaterialPicker() {
 byId("quote-material-search").addEventListener("input", renderQuoteMaterialPicker);
 
 function renderWorkspace() {
+  if (!byId("books-view").hidden) renderBooks();
+  if (!byId("calendar-panel").hidden) renderCalendar();
   const groups = materialGroups();
   renderCustomers();
   renderQuoteMaterialPicker();
@@ -837,7 +929,7 @@ function renderWorkspace() {
     const unit = canonicalStockUnit(item.unit);
     identity.querySelector("p").textContent = [item.weight && item.weight + " oz", item.cut].filter(Boolean).join(" · ");
     identity.append(element("p", "On hand: " + quantityRange(item.stock, item.stockUpper, item.stockPlus) + " " + unit),
-      element("p", "Quote rate: " + formatMoney(item.cost) + " per " + item.purchase + " " + unit +
+      element("p", "Quote rate · " + unitPrice(item) + " · priced using " + item.purchase + " " + unit +
         (item.purchaseUpper ? " · purchased " + quantityRange(item.purchase, item.purchaseUpper, item.purchasePlus) + " " + unit : "")));
     const content = row.querySelector(".record-identity > div");
     if (belowStockThreshold(item)) {
@@ -885,10 +977,10 @@ function renderWorkspace() {
     `${item.input.orders.length} order types · ${new Date(item.savedAt).toLocaleDateString()}`,
     [
       action("Open", () => loadPlan(item.input, item.id)),
-      action("Duplicate", () => {
+      action("Duplicate", async () => {
         const copy = { ...item, id: crypto.randomUUID(), savedAt: new Date().toISOString(),
           input: { ...item.input, name: `${item.input.name} (copy)` } };
-        persist({ ...workspace, plans: [...workspace.plans, copy] }, "Monthly plan duplicated.");
+        await persist({ ...workspace, plans: [...workspace.plans, copy] }, "Monthly plan duplicated.");
         loadPlan(copy.input, copy.id);
       }),
     ])));
@@ -930,7 +1022,7 @@ function openStockDialog(item) {
   stockMaterialId = item.id;
   stockForm.reset();
   const orders = new Map();
-  const received = new Set(item.movements?.map(entry => entry.orderKey).filter(Boolean));
+  const received = new Set(item.movements?.filter(entry=>!entry.partial).map(entry => entry.orderKey).filter(Boolean));
   for (const source of materialSources(item)) {
     const key = receiptKey(source);
     if (key && !received.has(key)) orders.set(key, source);
@@ -965,7 +1057,10 @@ function updateStockDialog(prefill = false) {
   byId("movement-quantity-label").textContent = `Quantity (${item.unit})`;
   if (!prefill) return;
   const source = stockForm.pendingOrders.get(stockField("order").value);
-  const ordered = source && canonicalStockUnit(source.unit) === canonicalStockUnit(item.unit) ? source : null;
+  byId("partial-receipt").hidden=kind!=="receive"||!source;
+  stockField("partial").checked=false;
+  const incomplete=source&&item.movements?.some(m=>m.orderKey===receiptKey(source)&&m.partial);
+  const ordered = !incomplete && source && canonicalStockUnit(source.unit) === canonicalStockUnit(item.unit) ? source : null;
   stockField("amount").value = kind === "adjust" ? item.stock : kind === "receive" ? ordered?.purchase ?? "" : "";
   upper.value = kind === "adjust" ? item.stockUpper ?? "" : kind === "receive" ? ordered?.purchaseUpper ?? "" : "";
   plus.checked = kind === "adjust" ? Boolean(item.stockPlus) : kind === "receive" && Boolean(ordered?.purchasePlus);
@@ -980,7 +1075,8 @@ function projectedStockMovement(item) {
       amount: normalizeDecimal(stockField("amount").value),
       upper: !upper.disabled && upper.value ? normalizeDecimal(upper.value) : undefined,
       plus: !stockField("plus").disabled && stockField("plus").checked,
-      note: stockField("note").value.trim(), source: stockForm.pendingOrders.get(stockField("order").value) });
+      partial:stockField("partial").checked, note: stockField("note").value.trim(),
+      source:stockField("kind").value==="receive"?stockForm.pendingOrders.get(stockField("order").value):undefined });
 }
 
 function previewStockMovement() {
@@ -997,7 +1093,7 @@ function previewStockMovement() {
 }
 stockForm.addEventListener("input", previewStockMovement);
 byId("cancel-stock").addEventListener("click", () => byId("stock-dialog").close());
-stockForm.addEventListener("submit", event => {
+stockForm.addEventListener("submit", async event => {
   event.preventDefault();
   const error = byId("stock-error");
   try {
@@ -1005,7 +1101,7 @@ stockForm.addEventListener("submit", event => {
     if (!item) throw new Error("This material is no longer in the library.");
     const updated = projectedStockMovement(item);
     validateMaterial(updated);
-    persist({ ...workspace, materials: workspace.materials.map(material => material.id === item.id ? updated : material) },
+    await persist({ ...workspace, materials: workspace.materials.map(material => material.id === item.id ? updated : material) },
       `Stock updated for ${item.name}.`);
     byId("stock-dialog").close();
     renderMaterialImports();
@@ -1036,13 +1132,13 @@ function requestMaterialDeletion(item) {
   dialog.showModal();
 }
 
-byId("delete-material-dialog").addEventListener("close", safely(event => {
+byId("delete-material-dialog").addEventListener("close", safely(async event => {
   const id = materialPendingDelete;
   materialPendingDelete = null;
   if (event.currentTarget.returnValue !== "delete" || !id) return;
   const removed = workspace.materials.find(material => material.id === id);
   if (!removed) return;
-  persist({ ...workspace, materials: workspace.materials.filter(material => material.id !== id) },
+  await persist({ ...workspace, materials: workspace.materials.filter(material => material.id !== id) },
     `${removed.name} deleted from the library.`);
   if (editingMaterial === id) resetMaterialForm();
   for (const draft of materialImports) {
@@ -1356,6 +1452,18 @@ byId("material-import-files").addEventListener("change", async event => {
     for (const file of files) {
       try {
         const rows = await readMaterialImport(file);
+        const source=rows[0]?.source;
+        if(orderId(source)){
+          const doc=await attach(file);
+          const existing=workspace.transactions.find(t=>t.kind==="Purchase" && orderId(t)===orderId(source));
+          const purchase=mergeOrder(existing,source,doc,rows.reduce((s,r)=>s+(r.cost||0),0));
+          if(existing!==purchase) await persist({...workspace, transactions:[...workspace.transactions.filter(t=>t!==existing),purchase]});
+          problems.push(source.vendor+" #"+source.order+" · "+(purchase.review?"Check purchase in Bookkeeping → Needs review.":"Purchase already recorded."));
+          if([...workspace.materials,...materialImports].some(m=>materialSources(m).some(s=>orderId(s)===orderId(source) && s.document!==source.document))){
+            repeated+=rows.length;
+            continue;
+          }
+        }
         const known = new Set([...workspace.materials, ...materialImports].flatMap(item =>
           materialSources(item).map(source => importDocumentKey(source, item.name))).filter(Boolean));
         for (const row of rows) {
@@ -1381,7 +1489,7 @@ byId("material-import-files").addEventListener("change", async event => {
   }
 });
 
-function saveMaterialImports() {
+async function saveMaterialImports() {
   if (editingImport) throw new Error("Keep or cancel the open draft changes before saving the import.");
   const selected = materialImports.filter(item => !item.skipped);
   const materials = [...workspace.materials];
@@ -1399,7 +1507,7 @@ function saveMaterialImports() {
     }
   }
   if (saved.size) {
-    persist({ ...workspace, materials }, `${saved.size} imported materials saved.`);
+    await persist({ ...workspace, materials }, `${saved.size} imported materials saved.`);
     materialImports = materialImports.filter(item => !saved.has(item.id));
     renderMaterialImports();
   }
@@ -1408,8 +1516,8 @@ function saveMaterialImports() {
   importSaveStatus(result + remaining);
 }
 
-byId("save-material-import").addEventListener("click", () => {
-  try { saveMaterialImports(); }
+byId("save-material-import").addEventListener("click", async () => {
+  try { await saveMaterialImports(); }
   catch (error) { importSaveStatus(error.message); }
 });
 
@@ -1427,6 +1535,10 @@ byId("material-import-template").addEventListener("click", () => download("dacha
   ["Example quarter hide", "leather", "sq ft", "48.00", "3", "0", "", "4.5", "1/4 hide", "4", "true", "", "", ""],
 ])));
 
+function unitPrice(item){
+  const price=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:5});
+  return price.format(item.cost/100/Number(item.purchase))+" / "+canonicalStockUnit(item.unit);
+}
 function materialOptionLabel(item) {
   const details = item.type === "leather" && item.weight ? `${item.weight} oz · ${item.unit}` : item.unit;
   return `${item.name} (${details})`;
@@ -1452,6 +1564,35 @@ function useCurrentRates(input) {
       return item && canonicalStockUnit(item.unit) === canonicalStockUnit(row.material.unit) ? materialRow(item, row) : row;
     }),
   };
+}
+
+function reviewMaterialConversion(previous, edited) {
+  const keys = ["purchase", "purchaseUpper", "stock", "stockUpper", "lowStock"];
+  if (previous.cost !== edited.cost || keys.some(key => Number(previous[key] ?? 0) !== Number(edited[key] ?? 0)) ||
+      Boolean(previous.purchasePlus) !== Boolean(edited.purchasePlus) || Boolean(previous.stockPlus) !== Boolean(edited.stockPlus)) {
+    throw new Error("Save purchase cost and quantity edits in the original unit first. Then change the unit on its own.");
+  }
+  const converted = convertMaterialUnit({ ...edited, unit: previous.unit }, edited.unit);
+  validateMaterial(converted);
+  const linked = record => record.input.recipe.some(row => row.material?.id === previous.id);
+  const recipes = workspace.products.filter(linked).length;
+  const drafts = workspace.quotes.filter(item => !item.final && linked(item)).length;
+  const labels = { purchase: "Purchase quantity", purchaseUpper: "Purchase upper estimate", stock: "Stock on hand",
+    stockUpper: "Stock upper estimate", lowStock: "Low-stock threshold" };
+  const list = element("ul");
+  for (const key of keys) {
+    if (previous[key] == null) continue;
+    list.append(element("li", labels[key] + " · " + previous[key] + " " + previous.unit + " → " + converted[key] + " " + converted.unit));
+  }
+  const note = element("p", "Purchase cost stays " + formatMoney(previous.cost) +
+    ". History and finalized quotes keep their original units. Linked recipes (" + recipes + ") and drafts (" + drafts +
+    ") can be converted in Review current rates.", "hint");
+  reviewQuoteChange("Review material unit conversion", [list, note], "Convert and save", async () => {
+    await persist({ ...workspace, materials: workspace.materials.map(item => item.id === converted.id ? converted : item) },
+      "Material unit converted.");
+    resetMaterialForm();
+    byId("open-material-form").focus();
+  });
 }
 
 function validateShopRates(rates) {
@@ -1515,13 +1656,13 @@ function previewMachineRate() {
   }
 }
 
-shopRateForm.addEventListener("submit", safely(event => {
+shopRateForm.addEventListener("submit", safely(async event => {
   event.preventDefault();
   const owner = shopRateForm.elements.namedItem("owner");
   const shopRates = { ...currentShopRates(), ownerRateCents: owner.value ? hundredths(owner) : null,
     electricityCents: hundredths(shopRateForm.elements.namedItem("electricity")) };
   validateShopRates(shopRates);
-  persist({ ...workspace, shopRates });
+  await persist({ ...workspace, shopRates });
   byId("shop-rates-status").textContent = "Shop rates saved.";
   previewMachineRate();
 }));
@@ -1536,7 +1677,7 @@ machineRateForm.addEventListener("input", () => {
   byId("machine-save-status").textContent = "";
   previewMachineRate();
 });
-machineRateForm.addEventListener("submit", safely(event => {
+machineRateForm.addEventListener("submit", safely(async event => {
   event.preventDefault();
   const machine = readMachineRate();
   if (!machine.id) machine.id = crypto.randomUUID();
@@ -1545,7 +1686,7 @@ machineRateForm.addEventListener("submit", safely(event => {
     ? settings.machines.map(item => item.id === machine.id ? machine : item) : [...settings.machines, machine];
   const shopRates = { ...settings, machines };
   validateShopRates(shopRates);
-  persist({ ...workspace, shopRates });
+  await persist({ ...workspace, shopRates });
   showShopRates(machine.id);
   byId("machine-save-status").textContent = "Machine profile saved.";
 }));
@@ -1557,7 +1698,7 @@ function syncActiveRecipe() {
 }
 
 byId("pick-product").addEventListener("change", event => { byId("start-product-quote").disabled = !event.target.value; });
-byId("save-product-recipe").addEventListener("click", safely(() => {
+byId("save-product-recipe").addEventListener("click", safely(async () => {
   const input = readQuote();
   if (!byId("product").value.trim() || !input.recipe.length) throw new Error("Enter a product name and add its recipe costs first.");
   calculateQuote(input);
@@ -1569,7 +1710,7 @@ byId("save-product-recipe").addEventListener("click", safely(() => {
     ...content, batch: { ...input.batch, partialStarted: null },
     customer: customerQuoteContent(input.customer),
   } };
-  persist({ ...workspace, products: [...workspace.products.filter(entry => entry.id !== item.id), item] },
+  await persist({ ...workspace, products: [...workspace.products.filter(entry => entry.id !== item.id), item] },
     existing ? "Product recipe updated." : "Product recipe saved.");
   activeRecipeId = item.id;
   syncActiveRecipe();
@@ -1675,6 +1816,7 @@ function savedQuoteRow(item, stage) {
   const options = element("div", null, "actions");
   options.append(action("View internal estimate", internal));
   const paymentActions = element("div", null, "quote-payment-actions");
+  if (stage === "accepted" || stage === "completed") paymentActions.append(action("Schedule", () => editSchedule(item)));
   if (stage === "accepted" || stage === "completed") {
     if (stage === "accepted" && balance > 0) paymentActions.append(action("Record payment", () => requestQuotePayment(item)));
     if (stage === "completed" && balance > 0 && hasCosts) {
@@ -1686,7 +1828,7 @@ function savedQuoteRow(item, stage) {
     paymentActions.append(action("Preview payment request", () => openPaymentRequest(item)));
   }
   if (canEditCompletedShipping(item)) {
-    paymentActions.append(action(item.additionalShippingCents ? "Edit shipping charge" : "Add shipping charge",
+    paymentActions.append(action(item.additionalShippingCents ? "Edit shipping charge" : "Add shipping to balance",
       () => openCompletedShipping(item)));
   }
   if (stage === "draft" || stage === "accepted" || (stage === "completed" && hasCosts)) {
@@ -1695,14 +1837,16 @@ function savedQuoteRow(item, stage) {
   if (stage === "ready") options.append(action("Edit ready-to-send quote", () => openSavedQuote(item, true)),
     action("Mark accepted", () => moveSavedQuote(item.id, "accepted")));
   options.append(action(item.final ? "Create draft from quote" : "Edit draft", review));
-  options.append(action("Duplicate as new quote", () => {
+  options.append(action("Duplicate as new quote", async () => {
     if (!confirmQuoteReplacement()) return;
     const copy = { id: crypto.randomUUID(), final: false, savedAt: new Date().toISOString(),
       input: { ...reusableQuoteInput(item.input), customer: { ...customerQuoteContent(item.input.customer), issued: quoteDate() } } };
-    persist({ ...workspace, quotes: [...workspace.quotes, copy] }, "Quote duplicated.");
+    await persist({ ...workspace, quotes: [...workspace.quotes, copy] }, "Quote duplicated.");
     openSavedQuote(copy, false, true);
   }));
-  const remove = action("Delete quote", () => requestQuoteDeletion(item));
+  const linked=payments.length||workspace.transactions.some(t=>t.job===item.id);
+  const remove = action(linked?"Deletion unavailable · linked transactions":"Delete quote", () => requestQuoteDeletion(item));
+  remove.disabled=!!linked;
   remove.classList.add("quote-delete-action");
   options.append(remove);
   const moreLabel = element("summary", "More");
@@ -1717,6 +1861,9 @@ function savedQuoteRow(item, stage) {
       options.querySelector("button").focus();
     }
   });
+  more.addEventListener("focusout",()=>queueMicrotask(()=>{
+    if(more.open&&!more.contains(document.activeElement)) closeQuoteMenu(more);
+  }));
   more.addEventListener("keydown", event => {
     if (event.key !== "Escape" || !more.open) return;
     event.preventDefault();
@@ -1740,8 +1887,8 @@ function savedQuoteRow(item, stage) {
     fact.append(element("dt", label), element("dd", value));
     facts.append(fact);
   }
-  const statuses = [item.input.customer?.reference,
-    item.final && balance > 0 ? (payments.length ? "Partially paid" : "Unpaid") : item.final && orderTotal > 0 ? "Paid in full" : "",
+  const statuses = [quoteStageLabels[stage], item.input.customer?.reference,
+    item.final && balance > 0 ? (balance < orderTotal ? "Partially paid" : payments.length ? "Refunded" : "Unpaid") : item.final && orderTotal > 0 ? "Paid in full" : "",
     item.actualJob ? "Actuals recorded" : stage === "completed" && hasCosts ? "Actuals pending" : "",
     item.stockRecordedAt ? "Stock usage recorded" : ""].filter(Boolean);
   identity.replaceChildren(title, facts, ...(statuses.length ? [element("p", statuses.join(" · "))] : []));
@@ -1765,7 +1912,7 @@ function viewQuoteReceipts(item) {
     return;
   }
   const dialog = byId("quote-receipts-dialog");
-  byId("quote-receipts-list").replaceChildren(...payments.map((payment, index) =>
+  byId("quote-receipts-list").replaceChildren(...payments.map((payment, index) => payment.refund ? element("p", "Refund · "+payment.date+" · "+formatMoney(-payment.cents)) :
     action(`${receiptLabel(payment, index)} · ${payment.date}`, () => {
       openReceipt(item, index);
       dialog.close();
@@ -1781,7 +1928,7 @@ function requestQuoteDeletion(item) {
   const label = [item.input.product, item.input.customer?.reference,
     formatMoney(quote.customerTotalCents), new Date(item.savedAt).toLocaleDateString()].filter(Boolean).join(" · ");
   byId("delete-quote-description").textContent =
-    `Permanently delete ${label} from Saved work? Its payment and receipt history will be removed. Existing stock movements are retained.`;
+    `Permanently delete ${label} from Quotes and jobs? This cannot be undone. Existing stock movements are retained.`;
   dialog.showModal();
 }
 
@@ -1818,7 +1965,7 @@ function previewCompletedShipping() {
 
 completedShippingForm.addEventListener("input", previewCompletedShipping);
 byId("cancel-completed-shipping").addEventListener("click", () => byId("completed-shipping-dialog").close());
-completedShippingForm.addEventListener("submit", event => {
+completedShippingForm.addEventListener("submit", async event => {
   event.preventDefault();
   const dialog = byId("completed-shipping-dialog");
   const error = byId("completed-shipping-error");
@@ -1828,7 +1975,7 @@ completedShippingForm.addEventListener("submit", event => {
     const additionalShippingCents = hundredths(completedShippingForm.elements.namedItem("shipping"));
     const updated = { ...item, additionalShippingCents };
     orderPaymentTotal(updated);
-    persist({ ...workspace, quotes: workspace.quotes.map(quote => quote.id === item.id ? updated : quote) }, "Shipping charge saved.");
+    await persist({ ...workspace, quotes: workspace.quotes.map(quote => quote.id === item.id ? updated : quote) }, "Shipping charge saved.");
     dialog.close();
   } catch (issue) {
     error.textContent = issue.message;
@@ -1873,7 +2020,7 @@ byId("use-full-payment-balance").addEventListener("click", () => {
   amount.focus();
 });
 byId("cancel-quote-payment").addEventListener("click", () => byId("quote-payment-dialog").close());
-quotePaymentForm.addEventListener("submit", event => {
+quotePaymentForm.addEventListener("submit", async event => {
   event.preventDefault();
   const dialog = byId("quote-payment-dialog");
   const error = byId("quote-payment-error");
@@ -1883,7 +2030,7 @@ quotePaymentForm.addEventListener("submit", event => {
       throw new Error("Choose an accepted or completed quote.");
     }
     const fields = new FormData(quotePaymentForm);
-    const payment = { date: fields.get("date"), method: fields.get("method").trim(),
+    const payment = { id: crypto.randomUUID(), book: {files:[], review:false}, date: fields.get("date"), method: fields.get("method").trim(),
       reference: fields.get("reference").trim(), cents: hundredths(quotePaymentForm.elements.namedItem("amount")),
       ...(item.additionalShippingCents ? { additionalShippingCents: item.additionalShippingCents } : {}) };
     const payments = [...quotePayments(item), payment];
@@ -1895,7 +2042,7 @@ quotePaymentForm.addEventListener("submit", event => {
     const previousConfirmation = lastPaymentConfirmation;
     lastPaymentConfirmation = { id: item.id, product: item.input.product, message };
     try {
-      persist({ ...workspace, quotes: workspace.quotes.map(quote => quote.id === item.id ? updated : quote) });
+      await persist({ ...workspace, quotes: workspace.quotes.map(quote => quote.id === item.id ? updated : quote) });
     } catch (error) {
       lastPaymentConfirmation = previousConfirmation;
       throw error;
@@ -1910,23 +2057,24 @@ quotePaymentForm.addEventListener("submit", event => {
   }
 });
 
-byId("delete-quote-dialog").addEventListener("close", safely(event => {
+byId("delete-quote-dialog").addEventListener("close", safely(async event => {
   const dialog = event.currentTarget;
   const id = dialog.dataset.quoteId;
   delete dialog.dataset.quoteId;
   if (dialog.returnValue !== "delete") return;
   const item = workspace.quotes.find(quote => quote.id === id);
   if (!item) return;
-  persist({ ...workspace, quotes: workspace.quotes.filter(quote => quote.id !== id) }, `Quote deleted for ${item.input.product}.`);
+  if (quotePayments(item).length || workspace.transactions.some(row=>row.job===id)) throw Error("This job has bookkeeping history and cannot be deleted.");
+  await persist({ ...workspace, quotes: workspace.quotes.filter(quote => quote.id !== id) }, `Quote deleted for ${item.input.product}.`);
   if (openQuote === id) newQuote();
   byId("saved-quotes-heading").focus();
 }));
 
-function moveSavedQuote(id, next) {
+async function moveSavedQuote(id, next) {
   const item = workspace.quotes.find(quote => quote.id === id);
-  if (!item) throw new Error("This quote is no longer in Saved work.");
+  if (!item) throw new Error("This quote is no longer in Quotes and jobs.");
   const updated = advanceQuoteWorkflow(item, next);
-  persist({ ...workspace, quotes: workspace.quotes.map(quote => quote.id === id ? updated : quote) },
+  await persist({ ...workspace, quotes: workspace.quotes.map(quote => quote.id === id ? updated : quote) },
     next === "sent" ? "Quote marked sent." : next === "accepted" ? "Quote marked accepted." : "Job marked completed.");
   byId("saved-quotes").querySelector(`[data-quote-id="${CSS.escape(id)}"] .quote-primary`)?.focus();
 }
@@ -1940,7 +2088,7 @@ function checkSavedQuoteMaterials(item, quote) {
   byId("quote-materials-dialog").showModal();
 }
 
-function saveQuote(final) {
+async function saveQuote(final) {
   const input = readQuote();
   const quote = calculateEditorQuote(input);
   if (input.depositTerms) {
@@ -1967,7 +2115,7 @@ function saveQuote(final) {
   const quotes = [...workspace.quotes];
   if (existingIndex < 0) quotes.push(item);
   else quotes[existingIndex] = item;
-  persist({ ...workspace, quotes });
+  await persist({ ...workspace, quotes });
   savedEditorState = JSON.stringify(input);
   if (final) {
     newQuote();
@@ -2100,7 +2248,7 @@ byId("edit-job-actuals").addEventListener("click", () => {
 });
 byId("cancel-quote-usage").addEventListener("click", () => byId("quote-usage-dialog").close());
 quoteUsageForm.addEventListener("input", updateJobActuals);
-quoteUsageForm.addEventListener("submit", event => {
+quoteUsageForm.addEventListener("submit", async event => {
   event.preventDefault();
   const error = byId("quote-usage-error");
   try {
@@ -2118,7 +2266,7 @@ quoteUsageForm.addEventListener("submit", event => {
     const updated = { ...item, actualJob: { recordedAt: item.actualJob?.recordedAt ?? now, amounts },
       ...(uses.length ? { stockRecordedAt: now } : {}) };
     const quotes = workspace.quotes.map(quote => quote.id === item.id ? updated : quote);
-    persist({ ...workspace, materials, quotes }, `Job actuals saved for ${item.input.product}.`);
+    await persist({ ...workspace, materials, quotes }, `Job actuals saved for ${item.input.product}.`);
     openQuoteUsage(updated);
   } catch (issue) {
     error.hidden = false;
@@ -2126,7 +2274,7 @@ quoteUsageForm.addEventListener("submit", event => {
   }
 });
 
-byId("use-actual-recipe").addEventListener("click", () => {
+byId("use-actual-recipe").addEventListener("click", async () => {
   const error = byId("quote-usage-error");
   try {
     const item = workspace.quotes.find(quote => quote.id === quoteUsageId);
@@ -2138,7 +2286,7 @@ byId("use-actual-recipe").addEventListener("click", () => {
     const products = workspace.products.map(entry => entry.id === product.id
       ? { ...entry, input: { ...entry.input, recipe } } : entry);
     const quotes = workspace.quotes.map(quote => quote.id === item.id ? updated : quote);
-    persist({ ...workspace, products, quotes }, `${changed} saved recipe quantities updated.`);
+    await persist({ ...workspace, products, quotes }, `${changed} saved recipe quantities updated.`);
     openQuoteUsage(updated);
     error.hidden = false;
     error.textContent = `${changed} saved recipe quantities updated for future quotes.`;
@@ -2243,7 +2391,7 @@ function renderCustomers() {
         const actions = [action(item.final ? "Customer quote" : "Review draft", () =>
           item.final ? previewCustomerQuote(item.input, "customers-view", item.savedAt) : openSavedQuote(item)),
         action("Repeat order", () => repeatCustomerQuote(item, customer))];
-        quotePayments(item).forEach((payment, index) => actions.push(action(receiptLabel(payment, index), () =>
+        quotePayments(item).forEach((payment, index) => !payment.refund && actions.push(action(receiptLabel(payment, index), () =>
           openReceipt(item, index, "customers-view"))));
         return record(item.input.product, [status, formatMoney(orderPaymentTotal(item)),
           item.input.customer?.issued || quoteDate(new Date(item.savedAt))].join(" · "), actions);
@@ -2311,7 +2459,7 @@ byId("open-customer-form").addEventListener("click", () => {
   customerForm.elements.namedItem("name").focus();
 });
 
-customerForm.addEventListener("submit", safely(event => {
+customerForm.addEventListener("submit", safely(async event => {
   event.preventDefault();
   const fields = new FormData(customerForm);
   const previous = workspace.customers.find(customer => customer.id === editingCustomer);
@@ -2326,7 +2474,7 @@ customerForm.addEventListener("submit", safely(event => {
   if (key && workspace.customers.some(item => item.id !== customer.id && customerEmailKey(item.email) === key)) {
     throw new Error("A customer already uses that email. Edit the existing customer instead.");
   }
-  persist({ ...workspace, customers: [...workspace.customers.filter(item => item.id !== customer.id), customer] });
+  await persist({ ...workspace, customers: [...workspace.customers.filter(item => item.id !== customer.id), customer] });
   resetCustomerForm();
   byId("customer-save-status").textContent = customer.name + " saved.";
   byId("open-customer-form").focus();
@@ -2349,7 +2497,7 @@ byId("quote-customer-picker").addEventListener("change", event => {
   if (customer) applyCustomerToQuote(customer);
   else update();
 });
-byId("save-quote-customer").addEventListener("click", safely(() => {
+byId("save-quote-customer").addEventListener("click", safely(async () => {
   const picker = byId("quote-customer-picker");
   const name = byId("quote-customer").value.trim();
   if (picker.value || !name) return;
@@ -2358,7 +2506,7 @@ byId("save-quote-customer").addEventListener("click", safely(() => {
   const customer = existing ?? { id: crypto.randomUUID(), name, email, phone: byId("quote-phone").value.trim() };
   if (!existing) {
     validateCustomerRecord(customer);
-    persist({ ...workspace, customers: [...workspace.customers, customer] });
+    await persist({ ...workspace, customers: [...workspace.customers, customer] });
   }
   byId("quote-customer-search").value = "";
   renderQuoteCustomerPicker();
@@ -2418,7 +2566,7 @@ function quotePayments(item) {
 }
 
 function paymentBalance(total, payments) {
-  return payments.reduce((balance, payment) => balance - payment.cents, total);
+  return balanceAfter(total,payments);
 }
 
 function orderPaymentInput(input, additionalShippingCents = 0) {
@@ -2440,7 +2588,7 @@ function validateQuotePayments(input, payments, additionalShippingCents = 0) {
       ? new Date(`${payment.date}T00:00:00Z`) : null;
     if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== payment.date ||
         typeof payment.method !== "string" || typeof payment.reference !== "string" ||
-        !Number.isSafeInteger(payment.cents) || payment.cents <= 0) {
+        !Number.isSafeInteger(payment.cents) || (payment.refund ? payment.cents >= 0 : payment.cents <= 0)) {
       throw new Error("Enter a valid payment date and an amount greater than zero.");
     }
     const shipping = payment.additionalShippingCents ?? 0;
@@ -2451,6 +2599,7 @@ function validateQuotePayments(input, payments, additionalShippingCents = 0) {
     balance += shipping - appliedShipping;
     appliedShipping = shipping;
     balance -= payment.cents;
+    if (balance > calculateQuote(input).customerTotalCents + appliedShipping) throw Error("Refund exceeds payments received.");
     if (balance < 0) throw new Error("The payment amount exceeds the balance due.");
   }
 }
@@ -2475,7 +2624,7 @@ function setReceiptPhoto(image, photo, title) {
   image.alt = photo ? title : "";
 }
 
-function savePaymentDocumentPhoto(target, photo) {
+async function savePaymentDocumentPhoto(target, photo) {
   const item = workspace.quotes.find(quote => quote.id === target.id);
   if (!item) throw new Error("This order is no longer available.");
   const updated = { ...item };
@@ -2487,7 +2636,7 @@ function savePaymentDocumentPhoto(target, photo) {
     updated.payments = payments.map((payment, index) => index === target.index ? { ...payment, photo } : payment);
     delete updated.payment;
   }
-  persist({ ...workspace, quotes: workspace.quotes.map(quote => quote.id === updated.id ? updated : quote) });
+  await persist({ ...workspace, quotes: workspace.quotes.map(quote => quote.id === updated.id ? updated : quote) });
   if (receiptPhotoTarget === target && !byId("customer-view").hidden) {
     setReceiptPhoto(byId("customer-product-image"), photo, item.input.product);
     byId("remove-receipt-photo").hidden = !photo;
@@ -2575,7 +2724,7 @@ function updatePaymentRequest() {
   const preview = byId("preview-payment-request");
   try {
     const item = workspace.quotes.find(quote => quote.id === byId("payment-request-dialog").dataset.quoteId);
-    if (!item) throw new Error("This quote is no longer in Saved work.");
+    if (!item) throw new Error("This quote is no longer in Quotes and jobs.");
     if (kind !== "balance" && !fields.namedItem(kind).value) throw new Error("Enter the deposit amount.");
     const request = paymentRequestAmounts(item, kind, kind === "balance" ? 0 : hundredths(fields.namedItem(kind)));
     status.textContent = `${formatMoney(request.dueNow)} due now${request.dueOnCompletion ? ` · ${formatMoney(request.dueOnCompletion)} due on completion` : ""}`;
@@ -2735,8 +2884,8 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
   if (internal) renderInternalQuote(input, quote, pair);
   const back = byId("back-from-customer");
   back.dataset.returnView = returnView;
-  back.textContent = returnView === "quote-view" ? "Back to quote editor" : returnView === "customers-view" ? "Back to customers" : "Back to saved work";
-  byId("customer-preview-key").textContent = internal ? "Includes internal costs and margins" :
+  back.textContent = returnView === "quote-view" ? "Back to quote editor" : returnView === "customers-view" ? "Back to customers" : returnView==="books-view" ? "Back to bookkeeping" : "Back to quotes and jobs";
+  byId("customer-preview-key").textContent = internal ? "Internal · contains costs and margins" :
     payment || request ? "" : [formatMoney(quote.customerTotalCents) + " total",
       customer.expiration && "Valid through " + dateLabel(customer.expiration),
       customer.leadTime && "Lead time " + customer.leadTime,
@@ -2882,63 +3031,8 @@ function readPlan() {
     overhead: hundredths(byId("overhead")), marketing: hundredths(byId("marketing")),
     admin: byId("admin").valueAsNumber, adminRate: hundredths(byId("admin-rate")),
     savings: hundredths(byId("savings")), reserve: hundredths(byId("reserve")),
+    costs: Array.from(byId("plan-costs").children,row=>row.readCost()),
     orders: Array.from(planOrders.children, row => ({ quote: row.quote, count: row.querySelector("input").valueAsNumber })),
-  };
-}
-
-function monthly(plan) {
-  const adminRate = plan.adminRate ?? 0;
-  if (typeof plan.name !== "string" || !Array.isArray(plan.orders) || !Number.isFinite(plan.admin) ||
-      plan.admin < 0 || ![plan.overhead, plan.marketing, plan.savings, plan.reserve, adminRate]
-        .every(value => Number.isSafeInteger(value) && value >= 0) || plan.savings > 10000 || plan.reserve > 10000) {
-    throw new RangeError("Invalid monthly plan inputs.");
-  }
-  const categories = new Map();
-  const productionDetail = [];
-  let revenue = 0, production = 0, selling = 0, labor = 0, owner = 0, machine = 0;
-  const contributions = [];
-  for (const { quote, count } of plan.orders) {
-    if (!Number.isSafeInteger(count) || count < 0) throw new RangeError("Order counts must be nonnegative whole numbers.");
-    const result = calculateQuote(quote);
-    revenue += result.customerTotalCents * count;
-    production += result.productionCents * count;
-    selling += (result.feeCents + result.shippingCents) * count;
-    labor += result.lines.filter(line => line.category === "labor").reduce((sum, line) => sum + line.minutes, 0) * count;
-    owner += result.lines.filter(line => line.category === "ownerLabor").reduce((sum, line) => sum + line.minutes, 0) * count;
-    machine += result.lines.filter(line => line.category === "machine").reduce((sum, line) => sum + line.minutes, 0) * count;
-    for (const line of result.lines) {
-      const amount = line.amountCents * count;
-      categories.set(line.category, (categories.get(line.category) ?? 0) + amount);
-      productionDetail.push([quote.product, quote.channel, line.category, line.label, count, line.count,
-        line.usage, line.rate.cents, line.rate.units, amount]);
-    }
-    contributions.push([`${quote.product} · ${quote.channel}`, result.profitCents * count]);
-  }
-  const adminCost = adminRate ? calculateQuote({
-    quantity: 1, batch: { started: 1, sellable: 1 }, priceCents: 0,
-    recipe: [{ id: "admin", scope: "order", usage: plan.admin.toFixed(6), rate: { cents: adminRate, units: 1 } }],
-  }).productionCents : 0;
-  if (![revenue, production, selling, plan.marketing + selling + plan.overhead + production + adminCost]
-    .every(Number.isSafeInteger)) throw new RangeError("Monthly amounts exceed the supported range.");
-  const gross = revenue - production;
-  const contribution = gross - selling - plan.marketing;
-  const operating = contribution - plan.overhead - adminCost;
-  const allocation = (base, rate) => Number((BigInt(base) * BigInt(rate) + 5000n) / 10000n);
-  const savings = allocation(revenue, plan.savings);
-  const reserve = allocation(Math.max(operating, 0), plan.reserve);
-  const unpaid = (categories.get("ownerLabor") ?? 0) + adminCost;
-  const cash = operating + unpaid - savings - reserve;
-  if (!Number.isSafeInteger(cash)) throw new RangeError("Monthly cash exceeds the supported range.");
-  return { contributions, productionDetail, overview: { revenue, operating, cash, ownerHours: owner / 60 + plan.admin, adminCost }, hours: [["Paid production hours", labor / 60], ["Owner production hours", owner / 60], ["Machine hours", machine / 60], ["Owner admin hours", plan.admin]],
-    statement: [["Revenue", revenue],
-      ...Object.entries({ material: "Materials", packaging: "Packaging", machine: "Machine cost",
-        labor: "Paid production labor", ownerLabor: "Imputed owner production labor" }).map(([id, label]) => [label, categories.get(id) ?? 0]),
-      ["Production COGS", production], ["Gross profit", gross],
-      ["Fees and seller-paid shipping", selling], ["Shared selling costs", plan.marketing],
-      ["Contribution after selling costs", contribution], ["Overhead", plan.overhead], ["Imputed owner admin labor", adminCost],
-      ["Operating profit", operating], ["Add back unpaid owner labor", unpaid],
-      [`Savings (${percent.format(plan.savings / 10000)} of revenue)`, savings],
-      [`Tax reserve (${percent.format(plan.reserve / 10000)} of positive operating profit)`, reserve], ["Planned cash remaining", cash]],
   };
 }
 
@@ -2955,6 +3049,7 @@ function syncPlanEmptyState() {
 }
 
 function updatePlan() {
+  for(const row of byId("plan-costs").children) row.sync();
   syncPlanEmptyState();
   byId("plan-save-status").textContent = "";
   for (const row of planOrders.children) {
@@ -2971,7 +3066,11 @@ function updatePlan() {
   const target = byId("plan-result");
   target.replaceChildren();
   try {
+    if(!planOrders.children.length&&!byId("plan-costs").children.length) return;
     const result = monthly(readPlan());
+    for(const text of result.warnings) target.append(element("p",text,text.includes("Over capacity")?"loss":"hint"));
+    for(const [name,units,count,total,owner,machine] of result.volume)
+      target.append(element("p",name+" · "+units+" units × "+count+" orders = "+total+" units · "+owner.toFixed(2)+" owner hours · "+machine.toFixed(2)+" machine hours"));
     const { revenue, operating, cash, ownerHours, adminCost } = result.overview;
     byId("plan-admin-cost").textContent = formatMoney(adminCost);
     for (const [label, value] of [["Revenue", formatMoney(revenue)], ["Operating profit", formatMoney(operating)],
@@ -2982,7 +3081,9 @@ function updatePlan() {
     }
     for (const [heading, rows, format] of [
       ["Monthly statement", result.statement, formatMoney],
+      ["Selling cost allocations",result.allocations,formatMoney],
       ["Contribution by order type", result.contributions, formatMoney],
+      ["Contribution by channel and product",result.groups,formatMoney],
       ["Monthly hours", result.hours, value => value.toLocaleString(undefined, { maximumFractionDigits: 2 })],
     ]) {
       if (!rows.length) continue;
@@ -3002,6 +3103,7 @@ function updatePlan() {
 }
 
 function loadPlan(input, id) {
+  selectCalendar(false);
   openPlan = id;
   for (const [key, value] of Object.entries({ "plan-name": input.name, overhead: input.overhead / 100,
     marketing: input.marketing / 100, admin: input.admin, "admin-rate": (input.adminRate ?? 0) / 100,
@@ -3010,18 +3112,29 @@ function loadPlan(input, id) {
   }
   planOrders.replaceChildren();
   input.orders.forEach(addPlanOrder);
+  byId("plan-costs").replaceChildren();
+  (input.costs||[]).forEach(addSellingCost);
   updatePlan();
   showView("plan-view");
 }
 
-function validateBackup(data) {
-  if (data?.version !== 1) throw new Error("Unsupported backup version.");
-  data.products ??= [];
-  data.customers ??= [];
+function validateBackup(source) {
+  return validateWorkspace(source, validateWorkspaceRecords);
+}
+
+function validateWorkspaceRecords(data) {
   if (data.shopRates != null) validateShopRates(data.shopRates);
-  for (const key of ["materials", "quotes", "plans", "products", "customers"]) {
-    if (!Array.isArray(data[key]) || data[key].some(item => !item || typeof item.id !== "string" || !item.id) ||
-        new Set(data[key].map(item => item.id)).size !== data[key].length) throw new Error("Invalid backup records.");
+  if (data.capacity) validateCapacity(data.capacity);
+  const entryIds=new Set();
+  function checkEntry(entry){
+    validateEntry(entry);
+    if(entryIds.has(entry.id)) throw Error("Duplicate transaction ID.");
+    entryIds.add(entry.id);
+  }
+  for(const entry of data.transactions){
+    if(!["Expense","Supplier refund","Purchase"].includes(entry.kind)||entry.index!=null)
+      throw Error("Customer payments must be linked to a job.");
+    checkEntry(entry);
   }
   data.materials.forEach(validateMaterial);
   data.customers.forEach(validateCustomerRecord);
@@ -3043,9 +3156,11 @@ function validateBackup(data) {
   };
   data.quotes.forEach(item => {
     validateQuoteRecord(item.input);
+    if (item.schedule) planSchedule(item.schedule);
     validateQuotePhoto(item.paymentRequestPhoto);
     if (item.additionalShippingCents != null) orderPaymentTotal(item);
     if (item.actualJob) calculateActualJob(item.input, item.actualJob.amounts);
+    paymentRows(item).forEach(checkEntry);
     if (item.payment || item.payments) validateQuotePayments(item.input, quotePayments(item), item.additionalShippingCents);
   });
   data.products.forEach(item => validateQuoteRecord(item.input));
@@ -3053,11 +3168,36 @@ function validateBackup(data) {
     monthly(item.input);
     item.input.orders.forEach(order => validateQuoteRecord(order.quote));
   });
-  return data;
 }
 
-document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => showView(button.dataset.view)));
-materialForm.addEventListener("submit", safely(event => {
+function setupTabList(container, tabs, panelId) {
+  container.setAttribute("role","tablist");
+  tabs.forEach((tab,i)=>{
+    const id=panelId(tab);
+    tab.id ||= id+"-tab";
+    tab.setAttribute("role","tab");
+    tab.setAttribute("aria-controls",id);
+    const selected=tab.getAttribute("aria-pressed")==="true";
+    tab.removeAttribute("aria-pressed");
+    tab.setAttribute("aria-selected",String(selected));
+    tab.tabIndex=selected?0:-1;
+    const panel=byId(id);
+    panel.setAttribute("role","tabpanel");
+    panel.setAttribute("aria-labelledby",tab.id);
+    tab.addEventListener("keydown",e=>{
+      const next={Home:0,End:tabs.length-1,ArrowRight:(i+1)%tabs.length,ArrowLeft:(i+tabs.length-1)%tabs.length}[e.key];
+      if(typeof next!=="number")return;
+      e.preventDefault();
+      tabs[next].click();
+      tabs[next].focus();
+    });
+  });
+}
+const viewTabs=[...document.querySelectorAll("[data-view]")];
+setupTabList(viewTabs[0].parentElement,viewTabs,t=>t.dataset.view);
+setupTabList(byId("forecast-tab").parentElement,[byId("forecast-tab"),byId("calendar-tab")],t=>t.id.replace("-tab","-panel"));
+viewTabs.forEach(button => button.addEventListener("click", () => showView(button.dataset.view)));
+materialForm.addEventListener("submit", safely(async event => {
   event.preventDefault();
   if (pendingPhoto) return;
   const fields = materialForm.elements;
@@ -3094,13 +3234,17 @@ materialForm.addEventListener("submit", safely(event => {
     notify("Draft updated. Save the import when the selected materials are ready.");
     return;
   }
+  if (previous && previous.unit !== item.unit) {
+    reviewMaterialConversion(previous, item);
+    return;
+  }
   const oldStock = previous?.stock ?? "0";
   if (Number(oldStock) !== Number(item.stock) || Number(previous?.stockUpper ?? 0) !== Number(item.stockUpper ?? 0) ||
       Boolean(previous?.stockPlus) !== Boolean(item.stockPlus)) {
     item = recordStock({ ...item, stock: oldStock, stockUpper: previous?.stockUpper, stockPlus: previous?.stockPlus },
       { kind: "adjust", amount: item.stock, upper: item.stockUpper, plus: item.stockPlus, note: "Material form" });
   }
-  persist({ ...workspace, materials: [...workspace.materials.filter(material => material.id !== item.id), item] }, "Material saved.");
+  await persist({ ...workspace, materials: [...workspace.materials.filter(material => material.id !== item.id), item] }, "Material saved.");
   resetMaterialForm();
 }));
 byId("cancel-material").addEventListener("click", resetMaterialForm);
@@ -3151,29 +3295,44 @@ function reviewQuoteChange(title, content, actionLabel, apply) {
   quoteReviewDialog.showModal();
 }
 
-quoteReviewDialog.addEventListener("close", safely(() => {
+quoteReviewDialog.addEventListener("close", safely(async () => {
   const apply = applyQuoteReview;
   applyQuoteReview = null;
-  if (quoteReviewDialog.returnValue === "apply") apply?.();
+  if (quoteReviewDialog.returnValue === "apply") await apply?.();
 }));
 
 byId("refresh-rates").addEventListener("click", safely(() => {
   const input = readQuote();
   const proposed = useCurrentRates(input);
+  const skippedUnits = [];
+  const final = workspace.quotes.some(item => item.id === openQuote && item.final);
+  proposed.recipe = proposed.recipe.map(row => {
+    const item = workspace.materials.find(material => material.id === row.material?.id);
+    if (!item || canonicalStockUnit(item.unit) === canonicalStockUnit(row.material.unit)) return row;
+    try {
+      if (final) throw new Error("Create a draft to convert finalized quote units.");
+      const usage = convertStockQuantity(row.usage, row.material.unit, item.unit, 9);
+      return materialRow(item, { ...row, usage });
+    } catch (error) {
+      skippedUnits.push(row.label + " · " + error.message);
+      return row;
+    }
+  });
   const previous = calculateQuote(input);
   const revised = calculateQuote(proposed);
   const rateText = rate => formatMoney(rate.cents) + " per " + rate.units;
   const changes = proposed.recipe.flatMap((row, index) => {
     const original = input.recipe[index];
-    if (JSON.stringify(original.rate) === JSON.stringify(row.rate)) return [];
-    return [element("li", row.label + " · " + rateText(original.rate) + " → " + rateText(row.rate))];
+    const converted = original.material?.unit !== row.material?.unit;
+    if (!converted && JSON.stringify(original.rate) === JSON.stringify(row.rate)) return [];
+    const usage = converted ? " · usage " + original.usage + " " + original.material.unit +
+      " → " + row.usage + " " + row.material.unit : "";
+    return [element("li", row.label + " · " + rateText(original.rate) + " → " + rateText(row.rate) + usage)];
   });
-  const incompatible = input.recipe.filter(row => workspace.materials.some(item =>
-    item.id === row.material?.id && canonicalStockUnit(item.unit) !== canonicalStockUnit(row.material.unit)));
   const content = [element("p", changes.length ? "Production cost " + formatMoney(previous.productionCents) +
     " → " + formatMoney(revised.productionCents) + " · estimated profit " + formatMoney(previous.profitCents) +
     " → " + formatMoney(revised.profitCents) : "No rate changes found.", "hint")];
-  if (incompatible.length) content.push(element("p", "Re-add materials with changed units to update their usage.", "hint"));
+  for (const warning of skippedUnits) content.push(element("p", warning, "hint"));
   if (changes.length) {
     const list = element("ul");
     list.append(...changes);
@@ -3199,22 +3358,22 @@ function focusQuoteFieldError() {
   field.focus();
 }
 
-byId("save-quote").addEventListener("click", () => {
+byId("save-quote").addEventListener("click", async () => {
   const status = byId("quote-save-status");
   try {
-    const previousStage = saveQuote(false);
+    const previousStage = await saveQuote(false);
     if (previousStage === undefined) return;
     status.classList.remove("loss");
     status.textContent = previousStage === "ready" ? "Ready-to-send quote updated."
-      : previousStage === "draft" ? "Draft updated in Saved work." : "Quote saved in Saved work.";
+      : previousStage === "draft" ? "Draft updated in Quotes and jobs." : "Quote saved in Quotes and jobs.";
   } catch (error) {
     focusQuoteFieldError();
     status.classList.add("loss");
     status.textContent = error.message;
   }
 });
-byId("finalize-quote").addEventListener("click", () => {
-  try { saveQuote(true); }
+byId("finalize-quote").addEventListener("click", async () => {
+  try { await saveQuote(true); }
   catch (error) {
     focusQuoteFieldError();
     const status = byId("quote-save-status");
@@ -3298,7 +3457,7 @@ byId("receipt-photo-file").addEventListener("change", async event => {
   try {
     const photo = await makeThumbnail(file, 900);
     validateQuotePhoto(photo);
-    savePaymentDocumentPhoto(target, photo);
+    await savePaymentDocumentPhoto(target, photo);
   } catch (error) {
     if (receiptPhotoTarget === target) status.textContent = error.message;
   } finally {
@@ -3306,48 +3465,84 @@ byId("receipt-photo-file").addEventListener("change", async event => {
     field.disabled = false;
   }
 });
-byId("remove-receipt-photo").addEventListener("click", () => {
+byId("remove-receipt-photo").addEventListener("click", async () => {
   if (!receiptPhotoTarget) return;
   try {
-    savePaymentDocumentPhoto(receiptPhotoTarget, null);
+    await savePaymentDocumentPhoto(receiptPhotoTarget, null);
     byId("receipt-photo-file").focus();
   } catch (error) {
     byId("receipt-photo-status").textContent = error.message;
   }
 });
 byId("email-receipt-pdf").addEventListener("click", downloadReceiptEmail);
-byId("export-backup").addEventListener("click", () =>
-  download("dacha-craft-backup.json", "application/json", JSON.stringify(workspace, null, 2)));
+byId("export-backup").addEventListener("click", safely(async () =>
+  download("dacha-craft-backup.json", "application/json", JSON.stringify(await bundle(workspace), null, 2))));
 byId("import-backup").addEventListener("change", async event => {
   const file = event.target.files[0];
   if (!file) return;
   try {
-    const incoming = validateBackup(JSON.parse(await file.text()));
+    const {documents,...records} = JSON.parse(await file.text());
+    const incoming = validateBackup(records);
     const current = workspace;
-    const next = { ...current };
+    const merge = previewWorkspaceMerge(current, incoming);
     const counts = element("ul");
-    const labels = { materials: "Materials", quotes: "Quotes and jobs", plans: "Monthly plans", products: "Recipes", customers: "Customers" };
+    const choices = element("div");
+    const replacements = [];
+    const labels = { transactions:"Transactions", materials: "Materials", quotes: "Quotes and jobs", plans: "Monthly plans", products: "Recipes", customers: "Customers" };
     let additions = 0;
     for (const [key, label] of Object.entries(labels)) {
-      const existing = new Set(current[key].map(item => item.id));
-      const newItems = incoming[key].filter(item => !existing.has(item.id));
-      next[key] = [...current[key], ...newItems];
-      additions += newItems.length;
-      counts.append(element("li", label + " · add " + newItems.length + " · skip " + (incoming[key].length - newItems.length)));
+      const info = merge.counts[key];
+      additions += info.additions;
+      counts.append(element("li", label + " · add " + info.additions + " · skip identical " + info.skipped +
+        " · keep current on conflict " + info.conflicts.length));
+      if (["materials","quotes","transactions"].includes(key)) continue;
+      for (const id of info.conflicts) {
+        const original = current[key].find(item => item.id === id);
+        const record = incoming[key].find(item => item.id === id);
+        const field = element("input");
+        field.type = "checkbox";
+        const choice = element("label", null, "check-label");
+        choice.append(field, "Replace " + workspaceRecordName(original, id) + " with " +
+          workspaceRecordName(record, id) + " from the backup");
+        const details = element("details", null, "secondary-actions");
+        const summary = element("summary", "Compare versions");
+        const reviewCopy = item => {
+          const copy = structuredClone(item);
+          if (copy.input?.customer?.photo) copy.input.customer.photo = "Photo saved";
+          return JSON.stringify(copy, null, 2);
+        };
+        details.append(summary, element("h3", "Current"), element("pre", reviewCopy(original)),
+          element("h3", "Backup"), element("pre", reviewCopy(record)));
+        choices.append(choice, details);
+        replacements.push({ key, id, record, field });
+      }
     }
-    const addsRates = current.shopRates == null && incoming.shopRates != null;
-    if (addsRates) next.shopRates = incoming.shopRates;
-    if (incoming.shopRates != null) counts.append(element("li", addsRates ? "Shop rates · add settings" : "Shop rates · keep current settings"));
+    const addsCapacity = !current.capacity && incoming.capacity;
+    if (addsCapacity) merge.next.capacity = incoming.capacity;
+    if (incoming.capacity) counts.append(element("li", addsCapacity ? "Weekly capacity · add settings" : "Weekly capacity · keep current settings"));
+    const addsRates = merge.rates === "add";
+    if (merge.rates) counts.append(element("li", addsRates ? "Shop rates · add settings"
+      : merge.rates === "skip" ? "Shop rates · skip identical settings" : "Shop rates · keep current on conflict"));
     byId("backup-feedback").textContent = "";
-    const summary = element("p", "Matching IDs keep the records already in this browser.", "hint");
-    reviewQuoteChange("Review backup merge", [summary, counts], "Merge backup", additions || addsRates ? () => {
+    const summary = element("p", "Matching IDs keep the current records unless you select a replacement below. Quotes and materials retain their payment and stock history.", "hint");
+    reviewQuoteChange("Review backup merge", [summary, counts, choices], "Merge backup", additions || addsRates || addsCapacity || replacements.length ? async () => {
       if (workspace !== current) {
         byId("backup-feedback").textContent = "The workspace changed during review. Select the backup again for updated counts.";
         return;
       }
       try {
-        persist(next);
-        byId("backup-feedback").textContent = "Backup merged. Added " + additions + (additions === 1 ? " record." : " records.");
+        const selected = replacements.filter(item => item.field.checked);
+        if (!additions && !addsRates && !addsCapacity && !selected.length) {
+          byId("backup-feedback").textContent = "No changes selected.";
+          return;
+        }
+        for (const { key, id, record } of selected) {
+          merge.next[key] = merge.next[key].map(item => item.id === id ? record : item);
+        }
+        await restoreDocuments(incoming,documents);
+        if(workspace!==current) throw Error("Workspace changed. Review the backup again.");
+        await persist(merge.next);
+        byId("backup-feedback").textContent = "Backup merged. Added " + additions + " and updated " + selected.length + " records.";
       } catch (error) {
         byId("backup-feedback").textContent = "Backup could not be merged. " + error.message;
       }
@@ -3373,12 +3568,12 @@ function newMonthlyPlan() {
 }
 byId("new-plan").addEventListener("click", newMonthlyPlan);
 planForm.addEventListener("input", updatePlan);
-planForm.addEventListener("submit", safely(event => {
+planForm.addEventListener("submit", safely(async event => {
   event.preventDefault();
   const input = readPlan();
   monthly(input);
   const id = openPlan ?? crypto.randomUUID();
-  persist({ ...workspace, plans: [...workspace.plans.filter(item => item.id !== id), { id, input, savedAt: new Date().toISOString() }] });
+  await persist({ ...workspace, plans: [...workspace.plans.filter(item => item.id !== id), { id, input, savedAt: new Date().toISOString() }] });
   byId("plan-save-status").textContent = "Monthly plan saved.";
   openPlan = id;
 }));
@@ -3388,11 +3583,495 @@ byId("plan-csv").addEventListener("click", safely(() => {
     ["Section", "Line", "Amount", "Unit"],
     ...result.statement.map(([label, value]) => ["Statement", label, value, "cents"]),
     ...result.contributions.map(([label, value]) => ["Order contribution", label, value, "cents"]),
+    ...result.allocations.map(([label,value])=>["Allocation",label,value,"cents"]),
+    ...result.groups.map(([label,value])=>["Contribution",label,value,"cents"]),
     ...result.hours.map(([label, value]) => ["Hours", label, value, "hours"]),
     [],
+    ["Order type","Units/order","Orders","Units","Owner hours","Machine hours"],...result.volume,
+    ...result.warnings.map(w=>[w]),[],
     ["Product", "Channel", "Category", "Cost", "Orders", "Count per order", "Usage", "Rate cents", "Rate quantity", "Monthly cents"],
     ...result.productionDetail,
   ]));
 }));
 renderWorkspace();
 updatePlan();
+let calendarMonth = quoteDate().slice(0, 7) + "-01";
+let scheduledJob = null;
+let originalScheduleForm = "";
+let capacityEdited = false;
+const scheduleForm = byId("schedule-form");
+const scheduleField = name => scheduleForm.elements.namedItem(name);
+const hourLabels = { prep: "Prep hours", labor: "Hands-on hours", machine: "Machine hours", dry: "Passive days", finish: "Finishing hours", pack: "Packing hours" };
+const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function selectCalendar(active) {
+  byId("forecast-panel").hidden = active;
+  byId("calendar-panel").hidden = !active;
+  byId("new-plan").hidden = active;
+  for(const [tab,selected] of [[byId("forecast-tab"),!active],[byId("calendar-tab"),active]]){
+    tab.setAttribute("aria-selected",String(selected));
+    tab.tabIndex=selected?0:-1;
+  }
+  if (active) renderCalendar();
+}
+
+function validateCapacity(capacity) {
+  for (const key of ["labor", "machine"]) {
+    const value = capacity[key];
+    if (value !== null && (!Number.isFinite(value) || value < 0 || (key === "labor" && value > 168))) {
+      throw new Error("Check the weekly hours for labor and machines.");
+    }
+  }
+}
+
+function scheduleDefaults(item) {
+  const lines = calculateQuote(item.input).lines;
+  function hours(categories) {
+    const timed = lines.filter(line => categories.includes(line.category));
+    return timed.length ? Number((timed.reduce((sum, line) => sum + line.minutes, 0) / 60).toFixed(4)) : null;
+  }
+  return {
+    transit: 2, buffer: 1, session: 8, shop: [1, 2, 3, 4, 5], pickup: [1, 2, 3, 4, 5],
+    prep: 0, labor: hours(["labor", "ownerLabor"]), machine: hours(["machine"]), dry: 0, finish: 0, pack: 0,
+    artwork: "unknown", artDate: "", materialDate: "", depositDate: "", start: "",
+    shipments: (item.input.shippingDestinations ?? [{ label: "Order" }]).map(({ label }) => ({ label, delivery: "", ship: "" })),
+  };
+}
+
+function readiness(item, schedule) {
+  if (quoteWorkflowStage(item) === "completed") return [];
+  const blockers = [];
+  const needs = quoteMaterialNeeds(calculateQuote(item.input).lines, workspace.materials);
+  const shortages = needs.filter(need => need.availability !== "enough");
+  if (schedule.materials === "waiting" || (schedule.materials !== "ready" && shortages.length)) {
+    const detail = shortages.length ? " (" + shortages.map(need => need.label).join(", ") + ")" : "";
+    blockers.push(["Materials" + detail, schedule.materialDate]);
+  }
+  if (schedule.artwork !== "none" && schedule.artwork !== "approved") blockers.push(["Artwork approval", schedule.artDate]);
+  if (item.input.depositTerms) {
+    const due = depositSplit(calculateQuote(item.input).customerTotalCents, item.input.depositTerms).upfront;
+    const paid = quotePayments(item).reduce((sum, payment) => sum + payment.cents, 0);
+    if (paid < due) blockers.push(["Deposit " + formatMoney(due - paid), schedule.depositDate]);
+  }
+  return blockers;
+}
+
+function dateInput(label, key, value) {
+  const field = element("label", label);
+  const input = element("input");
+  input.type = "date";
+  input.dataset.deadline = key;
+  input.value = value || "";
+  field.append(input);
+  return field;
+}
+
+function editSchedule(item) {
+  scheduledJob = item;
+  const schedule = item.schedule ?? scheduleDefaults(item);
+  byId("schedule-title").textContent = "Schedule · " + item.input.product;
+  byId("schedule-error").textContent = "";
+  byId("shipment-dates").replaceChildren(...schedule.shipments.map(shipment => {
+    const group = element("fieldset", null, "schedule-group");
+    const progress = element("label", "Shipment status");
+    const status = element("select");
+    status.append(new Option("Pending", "pending"), new Option("Shipped", "shipped"), new Option("Delivered", "delivered"));
+    status.value = shipment.status || "pending";
+    progress.append(status);
+    group.append(element("legend", shipment.label), dateInput("Deliver by", "delivery", shipment.delivery),
+      dateInput("Ship by override", "ship", shipment.ship), progress);
+    return group;
+  }));
+  for (const name of ["transit", "buffer", "session", "start", "artwork", "artDate", "materialDate", "depositDate", ...Object.keys(hourLabels)]) {
+    scheduleField(name).value = schedule[name] ?? "";
+  }
+  for (const field of scheduleForm.querySelectorAll('input[name=shop], input[name=pickup]')) field.checked = schedule[field.name].includes(Number(field.value));
+  scheduleField("started").checked = Boolean(schedule.started || item.completedAt);
+  scheduleField("materials").value = schedule.materials ?? "auto";
+  originalScheduleForm = JSON.stringify(scheduleFromForm());
+  previewSchedule();
+  byId("schedule-dialog").showModal();
+}
+
+function scheduleFromForm() {
+  const schedule = { started: scheduleField("started").checked, materials: scheduleField("materials").value };
+  for (const key of ["transit", "buffer", "session", ...Object.keys(hourLabels)]) {
+    const field = scheduleField(key);
+    schedule[key] = field.value === "" ? null : field.valueAsNumber;
+  }
+  for (const key of ["start", "artwork", "artDate", "materialDate", "depositDate"]) schedule[key] = scheduleField(key).value;
+  for (const key of ["shop", "pickup"]) {
+    schedule[key] = Array.from(scheduleForm.querySelectorAll('input[name="' + key + '"]:checked'), field => Number(field.value));
+  }
+  schedule.shipments = Array.from(byId("shipment-dates").children, group => ({
+    label: group.querySelector("legend").textContent,
+    status: group.querySelector("select").value,
+    delivery: group.querySelector('[data-deadline="delivery"]').value,
+    ship: group.querySelector('[data-deadline="ship"]').value,
+  }));
+  return schedule;
+}
+
+function previewSchedule() {
+  const preview = byId("schedule-preview");
+  preview.replaceChildren();
+  try {
+    const schedule = scheduleFromForm();
+    const blockers = readiness(scheduledJob, schedule);
+    const plan = planSchedule(schedule, blockers);
+    byId("schedule-readiness").textContent = blockers.length ? blockers.map(([name]) => name).join(" · ") : "No known blockers.";
+    const start = schedule.start ? "Start override " + schedule.start + " · estimated " + (plan.estimatedStart || "unknown")
+      : "Estimated start " + (plan.start || "pending dates or hours");
+    preview.append(element("strong", start));
+    for (const shipment of plan.shipments) {
+      preview.append(element("p", shipment.label + " · estimated ship by " + (shipment.estimate || "awaiting delivery date") +
+        (shipment.ship ? " · override " + shipment.ship : "")));
+    }
+    for (const warning of plan.warnings) preview.append(element("p", warning, "loss"));
+    if (scheduledJob.schedule && JSON.stringify(schedule) !== originalScheduleForm) {
+      preview.append(element("p", "Unsaved scheduling changes", "hint"));
+    }
+    return { schedule, plan };
+  } catch (error) {
+    preview.textContent = error.message;
+  }
+}
+
+function goToScheduledJob(item) {
+  for (const id of ["saved-quote-stage", "saved-quote-payment", "saved-quote-actuals", "saved-quote-search"]) byId(id).value = "";
+  renderSavedQuotes();
+  showView("saved-view");
+  byId("saved-quotes").querySelector('[data-quote-id="' + CSS.escape(item.id) + '"] .saved-quote-title')?.focus();
+}
+
+function renderCalendar() {
+  const today = quoteDate();
+  const events = [];
+  const plans = [];
+  const jobs = byId("calendar-jobs");
+  jobs.replaceChildren();
+  for (const item of workspace.quotes) {
+    const stage = quoteWorkflowStage(item);
+    if (!["accepted", "completed"].includes(stage)) continue;
+    const schedule = item.schedule ?? scheduleDefaults(item);
+    const plan = planSchedule(schedule, readiness(item, schedule));
+    const notes = [];
+    if (stage === "accepted") {
+      if (plan.start && !schedule.started) events.push({ day: plan.start, label: "Start", item });
+      if (plan.days.length) plans.push(plan);
+      if (!schedule.started && plan.start && plan.start < today) notes.push("Start date passed");
+    }
+    for (const shipment of plan.shipments) {
+      const suffix = plan.shipments.length > 1 ? " · " + shipment.label : "";
+      if (shipment.status === "delivered") continue;
+      if (shipment.delivery) events.push({ day: shipment.delivery, label: "Deliver" + suffix, item });
+      else notes.push(shipment.label + " · awaiting delivery date");
+      if (shipment.status === "shipped") continue;
+      if (shipment.due) events.push({ day: shipment.due, label: "Ship" + suffix, item });
+      if (shipment.due && shipment.due < today) notes.push("Ship date passed" + suffix);
+    }
+    const dates = plan.shipments.map(row => row.status && row.status !== "pending" ? row.label + " · " + row.status :
+      row.due && row.label + (row.ship ? " ships by " : " estimated ship by ") + row.due).filter(Boolean);
+    const summary = [quoteStageLabels[stage], item.input.customer?.name, plan.start && "Start by " + plan.start, ...dates].filter(Boolean);
+    const row = record(item.input.product, summary.join(" · "), [
+      action(item.schedule ? "Edit schedule" : "Set schedule", () => editSchedule(item)),
+      action("View job", () => goToScheduledJob(item)),
+    ]);
+    if (stage === "accepted") notes.push(...plan.warnings);
+    if (notes.length) row.querySelector(".record-identity > div").append(element("p", notes.join(" · "), "loss"));
+    jobs.append(row);
+  }
+  if (!jobs.childElementCount) jobs.append(element("p", "Accepted and completed jobs appear here.", "hint"));
+  const grid = byId("month-grid");
+  grid.replaceChildren(...dayNames.map(name => element("strong", name)));
+  byId("calendar-month").textContent = new Date(calendarMonth + "T00:00:00Z").toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+  events.sort((a, b) => a.day.localeCompare(b.day));
+  for (let day = calendarMonth; day.slice(0, 7) === calendarMonth.slice(0, 7); day = shiftDay(day, 1)) {
+    const cell = element("div", null, "calendar-day");
+    if (day === calendarMonth) cell.style.gridColumnStart = weekday(day) + 1;
+    if (day === today) cell.setAttribute("aria-current", "date");
+    cell.append(element("strong", String(Number(day.slice(-2)))));
+    for (const event of events.filter(entry => entry.day === day)) {
+      const button = action(event.label + " · " + event.item.input.product, () => goToScheduledJob(event.item));
+      button.setAttribute("aria-label", day + " " + button.textContent);
+      cell.append(button);
+    }
+    grid.append(cell);
+  }
+  const agenda = byId("calendar-agenda");
+  agenda.replaceChildren();
+  for (const event of events.filter(entry => entry.day < shiftDay(today, 7))) {
+    const label = (event.day < today ? "Overdue · " : "") + event.day + " · " + event.label + " · " + event.item.input.product;
+    agenda.append(action(label, () => goToScheduledJob(event.item)));
+  }
+  if (!agenda.childElementCount) agenda.append(element("p", "No upcoming or overdue dates.", "hint"));
+  const capacity = byId("calendar-capacity");
+  capacity.replaceChildren(element("p", "Estimated hours are split evenly across scheduled shop sessions. Jobs missing dates or hours are excluded.", "hint"));
+  if (!capacityEdited) {
+    for (const key of ["labor", "machine"]) byId("weekly-" + key).value = workspace.capacity?.[key] ?? "";
+  }
+  for (const [week, load] of weeklyLoad(plans)) {
+    const labels = ["labor", "machine"].map(key => {
+      const limit = workspace.capacity?.[key];
+      return key + " " + displayActualQuantity(load[key]) + " h" + (limit == null ? " · capacity unset" : " of " + limit + " h");
+    });
+    const over = ["labor", "machine"].some(key => workspace.capacity?.[key] != null && load[key] > workspace.capacity[key]);
+    capacity.append(element("p", (over ? "Over capacity · " : "") + "Week of " + week + " · " + labels.join(" · "), over ? "loss" : "hint"));
+  }
+}
+
+for (const [key, label] of Object.entries(hourLabels)) {
+  const field = element("label", label);
+  const input = element("input");
+  Object.assign(input, { type: "number", min: "0", max: key === "dry" ? "365" : "10000", step: key === "dry" ? "1" : "any", name: key });
+  field.append(input);
+  byId("schedule-hours").append(field);
+}
+for (const [key, label] of [["shop", "Shop workdays"], ["pickup", "Carrier pickup days"]]) {
+  const group = element("fieldset", null, "schedule-group");
+  group.append(element("legend", label));
+  dayNames.forEach((day, index) => {
+    const field = element("label", null, "check-label");
+    const input = element("input");
+    Object.assign(input, { type: "checkbox", name: key, value: index });
+    field.append(input, day);
+    group.append(field);
+  });
+  byId("schedule-days").append(group);
+}
+byId("forecast-tab").addEventListener("click", () => selectCalendar(false));
+byId("calendar-tab").addEventListener("click", () => selectCalendar(true));
+byId("calendar-today").addEventListener("click", () => {
+  calendarMonth = quoteDate().slice(0, 7) + "-01";
+  renderCalendar();
+});
+for (const [id, offset] of [["prev-month", -1], ["next-month", 32]]) {
+  byId(id).addEventListener("click", () => {
+    calendarMonth = shiftDay(calendarMonth, offset).slice(0, 7) + "-01";
+    renderCalendar();
+  });
+}
+byId("schedule-cancel").addEventListener("click", () => byId("schedule-dialog").close());
+scheduleForm.addEventListener("input", previewSchedule);
+scheduleForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const result = previewSchedule();
+  if (!result) return;
+  const { schedule, plan } = result;
+  schedule.startBy = plan.start;
+  schedule.shipBy = plan.shipments.map(row => row.due);
+  try {
+    const quotes = workspace.quotes.map(item => item.id === scheduledJob.id ? { ...item, schedule } : item);
+    await persist({ ...workspace, quotes }, "Schedule saved.");
+    byId("schedule-dialog").close();
+  } catch (error) {
+    byId("schedule-error").textContent = error.message;
+  }
+});
+for (const key of ["labor", "machine"]) {
+  byId("weekly-" + key).addEventListener("input", () => {
+    capacityEdited = true;
+    byId("calendar-status").textContent = "";
+  });
+}
+byId("save-capacity").addEventListener("click", safely(async () => {
+  const capacity = {};
+  for (const key of ["labor", "machine"]) {
+    const field = byId("weekly-" + key);
+    if (!field.reportValidity()) return;
+    capacity[key] = field.value === "" ? null : field.valueAsNumber;
+  }
+  await persist({ ...workspace, capacity });
+  capacityEdited = false;
+  byId("calendar-status").textContent = "Weekly capacity saved.";
+}));
+
+// Bookkeeping projects job events directly so they never need a second cash entry.
+function bookEntries() {
+  const filters=Object.fromEntries(new FormData(byId("book-filters")));
+  const rows=[...workspace.transactions,...workspace.quotes.flatMap(paymentRows)];
+  for(const job of workspace.quotes) {
+    if(quoteWorkflowStage(job)==="completed" && !quotePayments(job).length && orderPaymentTotal(job)>0 && !job.unpaidConfirmed)
+      rows.push({kind:"Check unpaid job",job:job.id,review:true,files:[],cents:0});
+  }
+  return rows.map(row=>{
+    const job=workspace.quotes.find(j=>j.id===row.job);
+    return {...row,customer:job?.input.customer?.name||"",product:job?.input.product||"",event:row.paid||row.date||""};
+  }).filter(row=>(!filters.from||row.event>=filters.from)&&(!filters.through||row.event<=filters.through)&&
+    ["category","vendor","customer","product"].every(k=>(row[k]||"").toLowerCase().includes(filters[k].trim().toLowerCase())) &&
+    (filters.view!=="Needs review"||row.review)).sort((a,b)=>b.event.localeCompare(a.event));
+}
+
+function renderBooks() {
+  const rows=bookEntries();
+  const month=byId("book-filters").elements.view.value==="Month-end review";
+  byId("statement").hidden=!month;
+  const sum=fn=>rows.reduce((s,r)=>s+fn(r),0);
+  const total=sum(cash);
+  const metrics={
+    "Sales before tax":sum(r=>cash(r)&&r.kind==="Payment"?r.cents-(r.tax||0):0),
+    "Sales tax":sum(r=>cash(r)&&r.kind==="Payment"?r.tax||0:0),
+    "Customer refunds":sum(r=>r.kind==="Customer refund"&&!r.review?r.cents:0),
+    "Processing fees":sum(r=>r.paid&&!r.review?r.fee||0:0),
+    "Net deposits":sum(r=>r.index!=null?cash(r):0),"Net cash":total
+  };
+  byId("book-summary").textContent=Object.entries(metrics).map(([k,v])=>k+" "+formatMoney(v)).join(" · ")+
+    " · "+rows.filter(r=>r.review).length+" need review";
+  const net=byId("statement-net").value;
+  byId("statement-gap").textContent=rows.filter(r=>!r.files.length).length+" without documents · "+
+    rows.filter(r=>r.paid&&!r.matched).length+" unmatched · "+(net?"Difference "+formatMoney(Math.round(Number(net)*100)-total):"Enter statement change for the filtered dates.");
+  byId("book-feedback").textContent="";
+  const list=byId("book-rows");
+  list.replaceChildren();
+  for(const row of rows){
+    const job=workspace.quotes.find(j=>j.id===row.job);
+    const buttons=[];
+    if(row.id) buttons.push(action(row.review?"Review":"Details",()=>editBook(row)));
+    else buttons.push(action("Confirm unpaid",()=>persist({...workspace,quotes:workspace.quotes.map(q=>q===job?{...q,unpaidConfirmed:true}:q)},"Unpaid status confirmed.")));
+    if(job) buttons.push(action("Open job",()=>goToScheduledJob(job)));
+    if(row.kind==="Payment") buttons.push(action("Receipt",()=>openReceipt(job,row.index,"books-view")));
+    for(const f of row.files) buttons.push(action(f.name,async()=>download(f.name,"application/octet-stream",await documentBytes(f.id))));
+    const stock=workspace.materials.filter(m=>materialSources(m).some(s=>row.kind==="Purchase"&&orderId(s)&&orderId(s)===orderId(row)));
+    for(const m of stock) buttons.push(action(m.name,()=>{showView("library-view");editMaterial(m)}));
+    for(const q of workspace.quotes.filter(q=>q.actualJob&&q.input.recipe.some(line=>stock.some(m=>m.id===line.material?.id))))
+      buttons.push(action("Actuals · "+q.input.product,()=>openQuoteUsage(q)));
+    list.append(record([row.kind, row.id?formatMoney(row.cents):formatMoney(orderPaymentTotal(job))+" due",row.vendor,row.order,row.customer,row.product].filter(Boolean).join(" · "),
+      [row.event,row.category,row.account,row.review?"Needs review":!row.paid?"Unpaid":row.matched?"Matched":"Unmatched",
+        row.issue,month&&!row.files.length?"Missing evidence":"",row.fee?"Fee "+formatMoney(row.fee):""].filter(Boolean).join(" · "),buttons));
+  }
+  if(!rows.length) list.append(element("p","No entries in this view."));
+}
+
+function editBook(row={}) {
+  const initial=workspace;
+  const form=byId("book-form"), fields=form.elements, dialog=byId("book-dialog");
+  form.reset();
+  const event=row.index!=null;
+  byId("book-title").textContent=row.id?"Review "+row.kind.toLowerCase():"Record transaction";
+  byId("book-error").textContent="";
+  const info=byId("book-source");
+  info.replaceChildren();
+  for(const report of row.reports||[]) info.append(element("p",report.document+" · "+
+    ["subtotal","discount","shipping","tax","fee","total"].map(k=>k+" "+(report.charges[k]==null?"—":formatMoney(report.charges[k]))).join(" · ")+
+    " · "+(report.charges.evidence||"No payment evidence detected")));
+  if(row.reports){
+    const {subtotal,shipping=0,tax=0,fee=0,discount=0}=row.charges;
+    if(subtotal!=null) info.append(element("p","Calculated invoice total · "+formatMoney(subtotal+shipping+tax+fee-discount)+" (missing charges treated as zero for comparison)"));
+  }
+  if(row.issue) info.append(element("strong",row.issue));
+  if(row.reports) info.append(element("p","Enter the final invoice total including supplier fees. Check any missing charges against the original. Leave payment date empty until paid."));
+  const jobs=workspace.quotes.filter(q=>["accepted","completed"].includes(quoteWorkflowStage(q)));
+  choices(fields.job,"No linked job",jobs.map(q=>[[q.input.product,q.input.customer?.name,q.savedAt?.slice(0,10),formatMoney(balanceAfter(orderPaymentTotal(q),quotePayments(q)))+" due"].filter(Boolean).join(" · "),q.id]));
+  const defaults=row.id?row:{date:quoteDate(),paid:quoteDate(),kind:"Expense",category:"Other"};
+  for(const key of ["kind","job","date","paid","category","vendor","order","account","cents","tax","fee"]){
+    const f=fields.namedItem(key);
+    const v=defaults[key]??(key==="tax"?row.charges?.tax:null);
+    f.value=v==null?"":["cents","tax","fee"].includes(key)?v/100:v;
+    f.disabled=(event&&!["tax","fee","category"].includes(key)) || (!!row.id&&key==="kind") ||
+      (["vendor","order"].includes(key)&&!!row.reports);
+  }
+  fields.matched.checked=!!row.matched;
+  fields.kind.onchange=()=>{
+    if(fields.kind.value==="Customer refund") fields.category.value="Refunds";
+    if(fields.kind.value==="Purchase") {fields.category.value="Materials";fields.paid.value=""}
+  };
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const submit=form.querySelector("button.primary");
+    submit.disabled=true;
+    try{
+      const files=[...(row.files||[])];
+      for(const file of fields.files.files){
+        const doc=await attach(file);
+        if(!files.some(f=>f.id===doc.id)) files.push(doc);
+      }
+      if(initial!==workspace) throw Error("Data changed. Reopen this transaction.");
+      const value=k=>fields.namedItem(k).value.trim();
+      const amount=k=>value(k)?hundredths(fields.namedItem(k)):0;
+      const book={category:value("category"),tax:amount("tax"),fee:amount("fee"),matched:fields.matched.checked,files,review:false};
+      if(!book.category) throw Error("Enter a category.");
+      const kind=value("kind"),job=jobs.find(q=>q.id===value("job"));
+      const next={...workspace};
+      if(event||kind==="Customer refund"){
+        if(!job) throw Error("Select the job to refund.");
+        if(!event&&row.id) throw Error("Record a refund as a new transaction to keep the original entry.");
+        const payments=[...quotePayments(job)];
+        if(event) payments[row.index]={...payments[row.index],id:row.id,book};
+        else {
+          if(!value("paid")||value("paid")!==value("date")) throw Error("Use the actual refund date for both dates.");
+          payments.push({id:crypto.randomUUID(),book,refund:true,cents:-amount("cents"),date:value("paid"),method:value("account"),reference:"Refund",additionalShippingCents:job.additionalShippingCents||0});
+        }
+        const updated={...job,payments};
+        delete updated.payment;
+        next.quotes=workspace.quotes.map(q=>q===job?updated:q);
+      } else {
+        const entry={...row,...book,kind,job:value("job"),date:value("date"),paid:value("paid"),vendor:value("vendor"),order:value("order"),
+          cents:amount("cents"),account:value("account"),issue:""};
+        for(const key of ["customer","product","event"]) delete entry[key];
+        entry.id=row.id||(kind==="Purchase"&&orderId(entry))||crypto.randomUUID();
+        if(workspace.transactions.some(t=>t.id!==row.id && (t.id===entry.id || (kind==="Purchase" && t.kind===kind && orderId(entry) && orderId(entry)===orderId(t))))) throw Error("This order already exists. Review the existing purchase.");
+        next.transactions=[...workspace.transactions.filter(t=>t.id!==row.id),entry];
+      }
+      await persist(next,"Transaction saved.");
+      dialog.close();
+      byId("book-feedback").textContent=kind+" saved · "+formatMoney(amount("cents"));
+    }catch(err){byId("book-error").textContent=err.message}
+    finally{submit.disabled=false}
+  };
+  dialog.showModal();
+}
+byId("book-add").onclick=()=>editBook();
+byId("book-cancel").onclick=()=>byId("book-dialog").close();
+byId("book-filters").oninput=renderBooks;
+byId("book-filters").onsubmit=e=>e.preventDefault();
+byId("book-filters").onreset=()=>queueMicrotask(renderBooks);
+byId("statement-net").oninput=renderBooks;
+function exportBooks(categories){
+  const rows=bookEntries().filter(r=>r.id);
+  const totals=new Map();
+  for(const r of rows) totals.set(r.category,(totals.get(r.category)||0)+cash(r));
+  const data=categories?[["Category","Net cash USD"],...Array.from(totals,([k,v])=>[k,v/100])]:
+    [["ID","Transaction date","Paid","Type","Category","Vendor","Order","Customer","Job","Job ID","Account","Total USD","Tax","Fee","Net cash","Status","Matched","Documents"],
+      ...rows.map(r=>[r.id,r.date,r.paid,r.kind,r.category,r.vendor,r.order,r.customer,r.product,r.job,r.account,r.cents/100,(r.tax||0)/100,(r.fee||0)/100,cash(r)/100,r.review?"Review":"Confirmed",!!r.matched,r.files.map(f=>f.name).join(" | ")])];
+  download(categories?"category-totals.csv":"register.csv","text/csv",data.map(line=>line.map(v=>'"'+
+    (typeof v==="string"&&/^[=+@-]/.test(v)?"'":"")+String(v??"").replaceAll('"','""')+'"').join(",")).join("\r\n"));
+}
+byId("book-csv").onclick=()=>exportBooks(false);
+byId("category-csv").onclick=()=>exportBooks(true);
+
+function addSellingCost(cost={}){
+  const row=element("fieldset",null,"book-fields");
+  row.innerHTML=`<legend>Selling cost</legend>
+    <label>Name<input required></label>
+    <label>Cost type<select><option>Advertising</option><option>Event</option><option>Other</option></select></label>
+    <label>Monthly cost ($)<input type="number" min="0" step=".01" required></label>
+    <label>Allocate by<select><option>Shared</option><option value="channel">Channel</option><option value="product">Product</option></select></label>
+    <label>Assign to<select></select></label>
+    <label>Acquired orders<input type="number" min="1" step="1"></label>
+    <label>Available hours for event<input type="number" min="0" step="any"></label>
+    <label class="check-label"><input type="checkbox"> Already in quote fees or shipping</label>`;
+  const [name,kind,amount,basis,target,acquired,capacity,included]=row.querySelectorAll("input,select");
+  name.value=cost.name||"";
+  kind.value=cost.kind||"Advertising";
+  amount.value=(cost.amount??0)/100;
+  basis.value=cost.basis||"Shared";
+  acquired.value=cost.acquired??"";
+  capacity.value=cost.capacity??"";
+  included.checked=!!cost.included;
+  let previous;
+  row.sync=()=>{
+    for(const [field,hide] of [[acquired,kind.value!=="Advertising"],[capacity,kind.value!=="Event"],[target,basis.value==="Shared"]]){
+      field.parentElement.hidden=hide;field.disabled=hide;
+    }
+    const values=[...new Set(Array.from(planOrders.children,r=>r.quote[basis.value]))].filter(Boolean);
+    const signature=JSON.stringify([basis.value,values]);
+    if(signature!==previous) choices(target,"Select",values.map(v=>[v,v]));
+    previous=signature;
+  };
+  row.sync();target.value=cost.target||"";
+  row.readCost=()=>({included:included.checked,name:name.value.trim(),kind:kind.value,amount:hundredths(amount),basis:basis.value,target:target.value,
+    acquired:acquired.valueAsNumber||null,capacity:capacity.value===""?null:capacity.valueAsNumber});
+  row.append(action("Remove cost",()=>{row.remove();updatePlan();byId("add-selling").focus()}));
+  byId("plan-costs").append(row);
+}
+byId("add-selling").onclick=()=>{addSellingCost();updatePlan();byId("plan-costs").lastElementChild.querySelector("input").focus()};

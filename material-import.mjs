@@ -1,3 +1,4 @@
+import { supplierSummary } from "./books.mjs";
 import { recordStock } from "./inventory.mjs";
 
 const money = /\$\s*(\d[\d,]*\.\d{2})/;
@@ -146,7 +147,7 @@ export function parseOrderText(lines) {
     ? `${numericDate[3].length === 2 ? "20" + numericDate[3] : numericDate[3]}-${numericDate[1].padStart(2, "0")}-${numericDate[2].padStart(2, "0")}`
     : /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s*([A-Za-z]{3}\s+\d{1,2},\s+\d{4})\b/i.exec(header)?.[1] ?? "";
   const source = { vendor: rocky ? "Rocky Mountain Leather Supply" : "BuckleGuy", order, date,
-    document: invoice ? "Invoice" : "Confirmation" };
+    charges: supplierSummary(lines), document: invoice ? "Invoice" : "Confirmation" };
   const linesToParse = lines.slice(start + 1);
   const items = (rocky ? rockyOrder : invoice ? buckleInvoice : buckleOrder)(linesToParse, source).map((line, index) =>
     describeOrderLine({ ...line, source: { ...source, line: index + 1, title: line.title, unitCost: line.unitCost } }));
