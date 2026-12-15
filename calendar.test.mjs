@@ -42,7 +42,19 @@ test("a stale schedule cannot overwrite a concurrent payment or schedule", () =>
   for (const other of [{ payments: [{ cents: 7500 }] }, { schedule: { ...schedule, transit: 5 } }]) {
     const latest = { ...base, quotes: [{ id: "job", ...other }] };
     const review = reviewWorkspaceChanges(base, proposed, latest);
-    assert.equal(review.changes[0].conflict, true);
-    assert.deepEqual(review.next.quotes, latest.quotes);
+    assert.equal(review.changes[0].conflict, !!other.schedule);
+    assert.deepEqual(review.next.quotes, other.schedule ? latest.quotes : [{id:"job",schedule,...other}]);
+    if(other.payments) assert.deepEqual(reviewWorkspaceChanges(base,latest,proposed).next.quotes,review.next.quotes);
   }
+});
+import {triage} from "./calendar.mjs";
+test("Monday to Sunday queue separates completed work from pending shipments",()=>{
+ const plan={start:"2026-12-13",shipments:[{due:"2026-12-14"},{due:"2026-12-14",status:"shipped"},{status:"delivered",due:"2026-12-15"}]};
+ const run=(day,stage="accepted",s={})=>triage(day,stage,s,plan,[["Leather","2026-12-14"]]);
+ assert.equal(run("2026-12-13").start,plan.start);
+ assert.equal(run("2026-12-13","accepted",{started:true}).start,"");
+ assert.equal(run("2026-12-14").start,"");
+ assert.match(run("2026-12-14").blocked[0],/12-14.*12-13/);
+ assert.equal(run("2026-12-14","completed").shipments.length,1);
+ for(const stage of ["accepted","completed"]) assert.equal(triage("2026-12-14",stage,{},{shipments:[{}]}).inQueue,stage==="accepted");
 });

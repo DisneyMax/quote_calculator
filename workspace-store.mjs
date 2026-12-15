@@ -53,10 +53,23 @@ export function reviewWorkspaceChanges(base, proposed, latest) {
       const edited = after.get(id);
       if (same(original, edited)) continue;
       const saved = current.get(id);
-      const conflict = !same(original, saved);
-      changes.push({ key, id, original, edited, saved, conflict });
+      let conflict = !same(original, saved);
+      let candidate=edited;
+      const changed=record=>Object.keys({...original,...record}).filter(k=>!same(original[k],record[k]));
+      const paymentOnly=keys=>keys.length && keys.every(k=>["payment","payments","unpaidConfirmed"].includes(k));
+      const scheduleOnly=keys=>keys.length===1 && keys[0]==="schedule";
+      let local=[],remote=[];
+      if(conflict && key==="quotes" && original && edited && saved){
+        local=changed(edited);
+        remote=changed(saved);
+        if((scheduleOnly(local)&&paymentOnly(remote))||(paymentOnly(local)&&scheduleOnly(remote))){
+          candidate=scheduleOnly(local)?{...saved,schedule:edited.schedule}:{...edited,schedule:saved.schedule};
+          conflict=false;
+        }
+      }
+      changes.push({ key, id, original, edited, saved, conflict,local,remote });
       if (!conflict) {
-        if (edited) current.set(id, edited);
+        if (candidate) current.set(id, candidate);
         else current.delete(id);
       }
     }

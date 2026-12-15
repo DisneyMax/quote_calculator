@@ -86,7 +86,7 @@ export function planSchedule(s, blockers = []) {
     }
   }
   for (const [name, clearance] of blockers) {
-    if (start && clearance && clearance > start) warnings.push(name + " expected after start by " + start + ".");
+    if (start && clearance && clearance > start) warnings.push(name + " expected after start by " + start + " (arrival " + clearance + ")" + ".");
     else warnings.push(name + (clearance ? " expected " + clearance : " unconfirmed") + ".");
   }
   return { start, estimatedStart, shipments, warnings, days, labor: missing.length ? null : labor, machine: s.machine };
@@ -104,4 +104,20 @@ export function weeklyLoad(plans) {
     }
   }
   return [...weeks].sort(([a], [b]) => a.localeCompare(b));
+}
+
+export function triage(today,stage,schedule,plan,blockers=[]) {
+  const monday=shiftDay(today,-((weekday(today)+6)%7));
+  const next=shiftDay(monday,7);
+  const thisWeek=day=>day>=monday && day<next;
+  const active=stage==="accepted";
+  const pending=plan.shipments.filter(s=>s.due && !["shipped","delivered"].includes(s.status));
+  return {
+    inQueue:active || pending.length>0,
+    start:active && !schedule.started && thisWeek(plan.start) ? plan.start : "",
+    shipments:pending.filter(s=>thisWeek(s.due)),
+    blocked:active ? blockers.filter(([,date])=>!date || !plan.start || date>plan.start || date<=today)
+      .map(([name,date])=>!date?name+" unconfirmed":plan.start && date>plan.start?
+        name+" expected "+date+" after start "+plan.start:name+" expected "+date+" · verify readiness") : []
+  };
 }

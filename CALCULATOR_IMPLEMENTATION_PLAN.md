@@ -43,3 +43,66 @@ Remaining manual checks include listening with a screen reader, physical print l
 - Use disposable browser data. Run focused regressions for quote totals, stock, payments, backup merges, schedule calculations, duplicate supplier imports, and forecast allocations as each phase lands.
 - Close older calculator tabs before testing the new storage code. Tabs still running the previous version do not participate in the new lock.
 - Record verification alongside each phase before moving to the next dependency.
+
+## Exploratory follow-up · December 15, 2026
+
+The five phases above cover the original release. The follow-up below tracks additional work identified in CODEX_EXPLORATORY_FOLLOW_UP.md. The original 17 tests and four new regression tests passed. Browser verification used isolated Chrome profiles. Live data and real bank statements were excluded.
+
+| Order | Work | Status | Acceptance check |
+| --- | --- | --- | --- |
+| 6 | Bookkeeping review | Verified | A confirmed purchase affects cash once across both document orders and retries. |
+| 7 | Calendar triage | Verified | Active work, date risks and outstanding shipments are discoverable without completed-job clutter. |
+| 8 | Stale-save recovery | Verified | Two Chrome tabs preserve concurrent edits and prevent duplicate payments and receipts. |
+| 9 | Backup restore with supplier files | Verified | A fresh profile opens the restored PDFs and reconciles the original records. |
+| 10 | Forecast selling costs | Verified | Legacy totals survive save and reopen, and new allocations reconcile to the cent. |
+
+Use disposable browser profiles throughout. Record the browser, fixture, expected and observed results, automated test count, and unresolved issues after each phase. Keep the original verification history intact. Before relying on Bookkeeping for month-end close, require the cash checks in Phase 6 and both browser checks in Phases 8 and 9 to pass.
+
+### Phase 6 · Make review actionable
+
+**Verified December 15.** 18 tests passed. Chrome imported a BuckleGuy confirmation, confirmed payment, then imported the invoice. One matched purchase retained its cash effect through review and reconfirmation.
+
+**Before implementation.** The register already filters Needs review. Its count is plain text. Supplier reports retain extracted totals and evidence, but a second distinct document resets review and statement matching. The cash calculation excludes rows awaiting review, so a confirmed payment can disappear from the register totals.
+
+- In books.mjs, separate pending supplier evidence from the confirmed payment. Preserve the confirmed amount, payment date and matching state when new evidence arrives. A financial correction must be explicitly confirmed and require a new statement match. Keep both original files and the previous values available for comparison.
+- In app.mjs and index.html, turn the count into a keyboard-accessible control that preserves other filters. Show the reason, source, evidence and next action for purchases, legacy payments and completed jobs lacking history. Make undated purchases discoverable even when dates are missing. Show conflicting fields side by side and distinguish confirming an unpaid invoice from confirming payment details.
+- Test both import orders, identical reimports, conflicting totals, missing payment dates, a late invoice after payment, and repeat confirmation. Assert one purchase, no duplicate stock, zero cash before payment confirmation, and exactly one cash effect afterward. Verify the register and CSV agree.
+
+### Phase 7 · Prioritize active production
+
+**Verified December 15.** 19 tests passed. Chrome verified active undated jobs, navigation to the job and completed history. Automated tests covered Monday and Sunday boundaries, shipment status, blockers and started jobs.
+
+**Before implementation.** The calendar already calculates deadlines, readiness, workload and a rolling seven-day agenda. Job schedules lists accepted and completed jobs together.
+
+- Extract a date-driven summary in calendar.mjs. Use local Monday through Sunday, consistent with weekly capacity. Keep the rolling agenda separate. Show Start this week, Ship this week and Blocked with job links, shipment labels and plain-language reasons. Explain risks with both dates when available.
+- Default the schedule list to active jobs, including accepted jobs awaiting dates. Add completed history. Keep outstanding scheduled shipments visible after production ends, without adding completed production back to workload. Distinguish missing estimates from confirmed blockers.
+- Test Sunday and Monday boundaries, already-started jobs, late supplies, multiple destinations, shipped and delivered items, and an undated completed job visible only in history. Verify keyboard navigation to each job and back.
+
+### Phase 8 · Recover stale edits safely
+
+**Verified December 15.** 19 tests passed. Two isolated Chrome tabs preserved concurrent payment and schedule writes in both orders. Tested competing schedules, keeping inputs, overpayment correction, explicit retry and an unrelated stock receipt. A background-tab dialog delay was fixed and retested.
+
+**Before implementation.** Web Locks and revision checks protect saves. Unrelated edits can be reapplied. Concurrent changes to the same job currently require manual re-entry, even when one tab edits a schedule and the other records a payment.
+
+- In workspace-store.mjs and app.mjs, compare the original, latest and proposed values. Show the job, payment changes, updated balance, schedule differences and affected stock. Preserve entered values on cancellation, failed validation or another intervening save.
+- Reapply disjoint changes to the latest record only after review. Revalidate the new balance, stock and schedule inside the existing save flow. For overlapping edits, require an explicit choice or correction. Keep event identifiers stable on retries and never replay an already recorded movement.
+- In two Chrome tabs on one disposable profile, test payment versus schedule in both save orders, competing schedule edits, two payments exceeding the balance together, an unrelated stock receipt, and a repeat retry. Reload both tabs and compare event IDs, balances, stock history and dates. Confirm the losing form retains its values.
+
+### Phase 9 · Prove full backup recovery
+
+**Verified December 15.** 20 tests passed. Two disposable Chrome profiles verified actual BuckleGuy PDF import, stock receipt, schedule, $75 partial payment and in-memory transfer of the UI backup. Restored one job, one payment, one movement and two hash-verified PDFs. Both opened with PDF.js. Verified links, dates, $150 balance after reload, duplicate backup and supplier imports, and rejection of missing and damaged attachments.
+
+**Before implementation.** JSON backups include IndexedDB file bytes and SHA-256 verification. Earlier checks covered a small attachment and supplier parsing separately. They did not establish that a complete supplier order can be recovered and opened after a browser restore.
+
+- In books.mjs and the backup UI, validate referenced files before applying records. Name any missing, corrupt or unreadable document and its purchase. On failure leave the existing workspace usable. Report actual restored and skipped jobs, payments, stock movements and unique files separately from existing totals.
+- In profile A import the BuckleGuy confirmation and invoice, receive material, schedule a job and record a partial payment. Capture IDs, dates, quantities, balance, purchase links and file hashes. Export from the UI. In empty profile B restore the JSON, open both PDFs, compare their bytes and verify the saved records after reload.
+- Import the backup and supplier documents again. Expect no extra transactions, payments, stock movements or files. Repeat with a missing file and a damaged file. Confirm a clear error and unchanged existing records. Keep customer data, supplier PDFs and test backups out of Git.
+
+### Phase 10 · Consolidate forecast selling costs
+
+**Verified December 15.** 21 tests passed. Chrome imported an older plan with $5 shared selling costs, saved it and reopened it with $445 operating profit intact. A $10.01 channel expense reduced profit to $434.99. The exported CSV showed the expense once and $15.01 in total additional costs.
+
+**Before implementation.** The shared amount is stored as plan.marketing and already participates in allocation. The editor separates it from named selling costs. Copying it into the named array would charge it twice.
+
+- Move the shared amount into the same editor as named lines while retaining its existing storage field. Label the allocation basis and display the combined additional selling cost, excluding fees and shipping already covered by quotes. Keep channel and product contributions visible.
+- In forecast.test.mjs and the browser, compare a legacy plan before editing, after saving and after reopening. Preserve revenue, contribution, operating profit and cash. Add a channel-only expense, verify a single statement deduction, reconcile allocations including rounding, and compare CSV totals. Check zero orders and excluded expenses.

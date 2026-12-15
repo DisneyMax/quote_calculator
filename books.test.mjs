@@ -34,3 +34,32 @@ test("a split delivery stays open until its last receipt",()=>{
  assert.equal(last.movements[0].orderKey,last.movements[1].orderKey);
  assert.throws(()=>recordStock(last,{kind:"receive",amount:"3",source}),/already/);
 });
+import {needsReview,confirmPurchase} from "./books.mjs";
+test("later evidence keeps confirmed cash and matching until explicit correction",()=>{
+ for(const document of ["Invoice","Confirmation"]){
+   const source={vendor:"Supplier",order:"A",date:"2026-12-04",document,charges:{total:4500,evidence:"Total paid $45.00"}};
+   const draft=mergeOrder(null,source,{id:"a"});
+   assert.equal(cash(draft),0);
+   const paid=confirmPurchase(draft,{...draft,paid:source.date,matched:true});
+   const conflict=mergeOrder(paid,{...source,document:document==="Invoice"?"Confirmation":"Invoice",charges:{total:4700}},{id:"b"});
+   assert.ok(needsReview(conflict)&&conflict.matched);
+   assert.equal(cash(conflict),-4500);
+   assert.equal(mergeOrder(conflict,source,{id:"a"}),conflict);
+   const corrected=confirmPurchase(conflict,{...conflict,cents:4700});
+   assert.equal(corrected.matched,false);
+   assert.equal(corrected.history[0].cents,4500);
+   assert.equal(cash(confirmPurchase(corrected,corrected)),-4700);
+   assert.equal(needsReview(corrected),false);
+ }
+});
+import {restoreSummary,verifyDocuments} from "./books.mjs";
+test("restore counts unique attachments and identifies the broken file before writing",async()=>{
+ const file={id:"a".repeat(64),name:"Order.pdf"};
+ const base={quotes:[],materials:[],transactions:[]};
+ const incoming={quotes:[{payments:[{cents:100,book:{files:[file]}}]}],materials:[{movements:[{}]}],transactions:[{files:[file]}]};
+ assert.match(restoreSummary(base,incoming,incoming),/payments · 1 restored.*stock movements · 1 restored.*attachments · 1 restored/);
+ assert.match(restoreSummary(incoming,incoming,incoming),/attachments · 0 restored, 1 skipped/);
+ await assert.rejects(verifyDocuments(incoming,{}),/Missing attachment.*Order.pdf/);
+ await assert.rejects(verifyDocuments(incoming,{[file.id]:"!"}),/Unreadable attachment.*Order.pdf/);
+ await assert.rejects(verifyDocuments(incoming,{[file.id]:"YQ=="}),/Damaged attachment.*Order.pdf/);
+});
