@@ -1312,6 +1312,7 @@ function renderWorkspace() {
   const materialRecord = item => {
     const controls = [
       action("Edit material", () => editMaterial(item)),
+      action(materialExpense(item) ? "View purchase or expense" : "Record expense", () => openMaterialExpense(item)),
       action("Duplicate material", () => duplicateMaterial(item)),
       action("Order material", () => startPurchase(item)),
       action("Delete material", () => requestMaterialDeletion(item)),
@@ -1588,6 +1589,7 @@ byId("delete-material-dialog").addEventListener("close", safely(async event => {
 }));
 
 function resetMaterialForm() {
+  byId("material-save-expense").hidden = false;
   materialForm.hidden = true;
   editingMaterial = null;
   editingImport = null;
@@ -1834,6 +1836,7 @@ function renderMaterialImports() {
       action("Review or edit", () => {
         editMaterial(item, null);
         editingImport = item.id;
+        byId("material-save-expense").hidden = true;
         byId("material-import-edit").hidden = false;
         byId("material-import-edit").textContent = [`Reviewing ${item.name}`, sourceSummary(item.source),
           "For an update, quantity on hand is the amount received to add to existing stock."].join(" · ");
@@ -1887,16 +1890,23 @@ byId("material-import-files").addEventListener("change", async event => {
   byId("material-import-list").setAttribute("aria-busy", "true");
   let added = 0;
   let repeated = 0;
+  const account = byId("material-import-account").value.trim();
+  const paid = byId("material-import-paid").value;
   const problems = [];
   try {
     for (const file of files) {
       try {
         const rows = await readMaterialImport(file);
         const source=rows[0]?.source;
-        if(orderId(source)){
+        if(source && orderId(source)){
           const doc=await attach(file);
           const existing=workspace.transactions.find(t=>t.kind==="Purchase" && orderId(t)===orderId(source));
-          const purchase=mergeOrder(existing,source,doc,rows.reduce((s,r)=>s+(r.cost||0),0));
+          let purchase = mergeOrder(existing, source, doc, rows.reduce((sum, row) => sum + (row.cost || 0), 0));
+          if (!existing && account && paid && source.charges?.evidence &&
+              source.charges.total > 0 && purchase.issue === "Confirm charges and payment evidence") {
+            purchase = confirmPurchase(null, { ...purchase, account, paid, issue: "" });
+            validateEntry(purchase);
+          }
           if(existing!==purchase) await persist({...workspace, transactions:[...workspace.transactions.filter(t=>t!==existing),purchase]});
           problems.push(source.vendor+" #"+source.order+" · "+(needsReview(purchase)?"Check purchase in Bookkeeping → Needs review.":"Purchase already recorded."));
           if(linkedPurchase(source)){
@@ -1926,6 +1936,8 @@ byId("material-import-files").addEventListener("change", async event => {
     problems.push("The importer could not load. Restart the local calculator server and refresh this page.");
   } finally {
     input.disabled = false;
+    byId("material-import-account").value = "";
+    byId("material-import-paid").value = "";
     input.value = "";
     byId("material-import-list").setAttribute("aria-busy", "false");
     status.textContent = [`${added} drafts added.`, repeated ? `${repeated} order lines already imported or in review.` : "", ...problems]
@@ -4283,6 +4295,7 @@ materialForm.addEventListener("submit", safely(async event => {
   }
   await persist({ ...workspace, materials: [...workspace.materials.filter(material => material.id !== item.id), item] }, "Material saved.");
   resetMaterialForm();
+  if (event.submitter?.id === "material-save-expense") openMaterialExpense(item);
 }));
 byId("cancel-material").addEventListener("click", resetMaterialForm);
 materialType.addEventListener("change", () => updateMaterialType(true));
@@ -5019,6 +5032,22 @@ byId("save-capacity").addEventListener("click", safely(async () => {
 }));
 
 // Bookkeeping projects job events directly so they never need a second cash entry.
+function materialExpense(item) {
+  const order = orderId(item.source ?? materialSources(item).at(-1) ?? {});
+  return workspace.transactions.find(row => row.kind === "Purchase" && order && orderId(row) === order) ??
+    workspace.transactions.find(row => row.id === "material-expense:" + item.id);
+}
+
+function openMaterialExpense(item) {
+  const existing = materialExpense(item);
+  showView("books-view");
+  const source = item.source ?? materialSources(item).at(-1);
+  const timestamp = Date.parse(source?.date);
+  const date = Number.isFinite(timestamp) ? new Date(timestamp).toISOString().slice(0, 10) : "";
+  editBook(existing ?? { materialExpenseId: "material-expense:" + item.id, kind: "Expense",
+    category: "Materials", cents: item.cost, date, paid: date, vendor: source?.vendor, order: source?.order });
+}
+
 function registerRows() {
   const rows=[...workspace.transactions,...workspace.quotes.flatMap(paymentRows)];
   for(const job of workspace.quotes) {
@@ -5105,6 +5134,10 @@ function editBook(row={}) {
   byId("book-error").textContent="";
   const info=byId("book-source");
   info.replaceChildren();
+  for (const file of row.files ?? []) {
+    info.append(action("Download " + file.name, async () =>
+      download(file.name, "application/octet-stream", await documentBytes(file.id))));
+  }
   for(const report of row.reports||[]) info.append(element("p",report.document+" · "+
     ["subtotal","discount","shipping","tax","fee","total"].map(k=>k+" "+(report.charges[k]==null?"—":formatMoney(report.charges[k]))).join(" · ")+
     " · "+(report.charges.evidence||"No payment evidence detected")));
@@ -5118,7 +5151,7 @@ function editBook(row={}) {
   for(const prior of row.history||[]) info.append(element("p","Previous amount · "+formatMoney(prior.cents)+" · "+(prior.paid||"Unpaid")));
   const jobs=workspace.quotes.filter(q=>["accepted","completed","cancelled"].includes(quoteWorkflowStage(q)));
   choices(fields.job,"No linked job",jobs.map(q=>[[q.input.product,q.input.customer?.name,q.savedAt?.slice(0,10),q.cancelledAt?"Cancelled":formatMoney(balanceAfter(orderPaymentTotal(q),quotePayments(q)))+" due"].filter(Boolean).join(" · "),q.id]));
-  const defaults=row.id?row:{date:quoteDate(),paid:quoteDate(),kind:"Expense",category:"Other"};
+  const defaults=row.id?row:{date:quoteDate(),paid:quoteDate(),kind:"Expense",category:"Other",...row};
   for(const key of ["kind","job","date","paid","category","vendor","order","account","cents","tax","fee"]){
     const f=fields.namedItem(key);
     const v=defaults[key]??(key==="tax"?row.charges?.tax:null);
@@ -5192,7 +5225,7 @@ function editBook(row={}) {
         if(entry.personal)entry.matched=false;
         entry.splits=byId("book-split").hidden?[]:allocations(value("splits"),entry.cents);
         if(entry.splits.length)entry.category="Split";
-        entry.id=row.id||(kind==="Purchase"&&orderId(entry))||crypto.randomUUID();
+        entry.id=row.id||row.materialExpenseId||(kind==="Purchase"&&orderId(entry))||crypto.randomUUID();
         if(workspace.transactions.some(t=>t.id!==row.id && (t.id===entry.id || (kind==="Purchase" && t.kind===kind && orderId(entry) && orderId(entry)===orderId(t))))) throw Error("This order already exists. Review the existing purchase.");
         if(supplier&&fields.unpaid.checked) entry.paid="";
         next.transactions=[...workspace.transactions.filter(t=>t.id!==row.id),kind==="Purchase"?confirmPurchase(row,entry):entry];

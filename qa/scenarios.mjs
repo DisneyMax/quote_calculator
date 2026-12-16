@@ -459,6 +459,31 @@ async function saveOrder(p){
   await p.click('#finalize-quote');
   await p.waitForSelector('#saved-quotes a');
 }
+scenario('MATERIALALIGN','Keep stock and More aligned while expanding supplier and material actions.',async p=>{
+  await nav(p,'materials');
+  await p.click('#open-material-form');
+  await p.selectOption('#material-form [name=type]','leather');
+  await fill(p,'material-form',{name:'Conceria Walpier Buttero 7oz vegetable tanned leather straps in olive green',weight:5,cost:14,purchase:2,stock:1,link:'https://example.org/leather'});
+  await p.click('#material-submit');
+  const row=p.locator('#materials .record').first();
+  const more=row.locator('.secondary-actions summary');
+  await more.waitFor();
+  for(const width of [1104,800,375]){
+    await p.setViewportSize({width,height:900});
+    const stock=row.getByRole('button',{name:'Record stock'});
+    const before=await stock.boundingBox();
+    await more.click();
+    await row.getByRole('link',{name:'Supplier'}).waitFor();
+    const after=await stock.boundingBox(),toggle=await more.boundingBox();
+    const boxes=await row.locator('.secondary-actions .actions > *').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().toJSON()));
+    assert.ok(Math.abs(before.x-after.x)<2 && Math.abs(after.y-toggle.y)<2,JSON.stringify({width,before,after,toggle}));
+    assert.ok(boxes.every(b=>b.y>=after.y+after.height && b.left>=0 && b.right<=width),JSON.stringify({width,boxes}));
+    assert.equal(boxes[0].y,boxes[1].y);
+    assert.equal(boxes[0].height,boxes[1].height);
+    await more.click();
+    assert.ok(await row.getByRole('link',{name:'Supplier'}).isHidden());
+  }
+});
 async function material(p){
   await nav(p,'materials');
   await p.click('#open-material-form');
