@@ -311,8 +311,28 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 }
 .book-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:12px;align-items:end;margin:1rem 0}
 #book-dialog {width:min(760px,94vw)}
-#book-rows .record {flex-wrap:wrap;overflow-wrap:anywhere}
-#book-rows button {white-space:normal;overflow-wrap:anywhere;max-width:100%}
+/* Reserve the same action column for every bookkeeping row, independent of title length. */
+:is(#book-rows .record, #today-list [data-task="review"]) {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 25rem;
+  align-items:start;
+  overflow-wrap:anywhere;
+}
+:is(#book-rows .record, #today-list [data-task="review"]) > .actions {
+  justify-content:flex-end;
+  align-items:start;
+  min-width:0;
+}
+:is(#book-rows .record, #today-list [data-task="review"]) > .actions > * {
+  white-space:normal;
+  overflow-wrap:anywhere;
+  max-width:100%;
+  min-width:0;
+}
+@media (max-width: 840px) {
+  :is(#book-rows .record, #today-list [data-task="review"]) {grid-template-columns:minmax(0,1fr)}
+  :is(#book-rows .record, #today-list [data-task="review"]) > .actions {justify-content:flex-start}
+}
 
 @media screen {
   main {padding-block:16px}
@@ -334,15 +354,12 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
   #book-error {color:#8e2c1b}
   #book-form label:has(input[type=checkbox]) {display:flex;align-items:center}
   #book-form input[type=checkbox] {width:18px;height:18px}
-  #book-rows .record-identity {flex:1 1 20rem}
-  #book-rows .actions {flex:1 1 16rem;justify-content:flex-end}
   .record-identity > div {min-width:0}
   #plan-costs fieldset {border:1px solid var(--border);border-radius:8px}
   #plan-costs legend {font-weight:600}
 }
 @media screen and (max-width:600px) {
   .panel-heading {flex-wrap:wrap}
-  #book-rows .actions {justify-content:flex-start}
   .workspace-nav a {flex:1 0 auto}
   .calendar-day .job-link {min-height:40px}
   .fields {grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -557,3 +574,9 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 .slot-split {display:grid;grid-template-columns:minmax(0,1fr) 5rem auto;gap:.5rem;align-items:end}
 #extra-selections:empty,#actual-selections:empty {display:none}
 @media(max-width:640px){.slot-split {grid-template-columns:minmax(0,1fr) auto}.slot-split label:first-child{grid-column:1/-1}}
+
+.price-status {font-size:.9rem;font-weight:600;margin:10px 0 14px;line-height:1.5;overflow-wrap:anywhere}
+.price-status::before {content:"";display:inline-block;width:.6rem;height:.6rem;border-radius:50%;margin-right:.5rem;background:currentColor}
+.price-status[data-state="current"] {color:#306238}
+.price-status[data-state="changed"] {color:#915000}
+.price-status[data-state="issue"] {color:#a12d1b}

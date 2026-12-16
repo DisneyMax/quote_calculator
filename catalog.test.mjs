@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {productInput,validateCatalog,updateProductUsage,catalogEstimate} from "./catalog.mjs";
+import {reviewPrices,productInput,validateCatalog,updateProductUsage,catalogEstimate} from "./catalog.mjs";
 import {emptyWorkspace,previewWorkspaceMerge} from "./workspace-store.mjs";
 import {reservationIndex,stockPosition} from "./inventory.mjs";
 
@@ -64,4 +64,38 @@ test("applying variant actuals affects only that variant and retains its materia
   assert.equal(productInput(next,"ocean").recipe[0].material.id,"blue");
   assert.equal(next.input.recipe[1].usage,"30");
   assert.equal(issued.recipe[1].usage,"45");
+});
+
+const rates={
+  materials:[{...hide.material,type:"leather",cost:1000},{...blue,type:"leather",cost:1800}],
+  materialChoice:m=>({material:m,label:m.id,rate:{cents:m.cost,units:"1.0"}}),
+  shopRateCost:()=>null
+};
+
+test("Automatic checks ignore custom costs and match numerically equivalent rate units",()=>{
+  assert.equal(reviewPrices([[],[time]],rates).state,"empty");
+  assert.equal(reviewPrices([[hide]],rates).state,"current");
+});
+
+test("Multiple products and a split report both missing links and available changes without mutating saved rates",()=>{
+  const mixed={...hide,slot:{type:"leather"},mix:[{material:blue,label:"Blue",rate:{cents:1200,units:1},quantity:1}]};
+  const recipes=[[mixed],[{...time,shopRate:{id:"owner"}},{...hide,material:{id:"gone",unit:"sq ft"}}]];
+  const before=structuredClone(recipes);
+  const review=reviewPrices(recipes,rates);
+  assert.equal(review.state,"issue");
+  assert.equal(review.missing.length,2);
+  assert.equal(review.changes.length,1);
+  assert.equal(review.proposed[0][0].mix[0].rate.cents,1800);
+  assert.equal(review.proposed[0][0].mix[0].quantity,1);
+  assert.deepEqual(recipes,before);
+});
+
+test("Unit conversions respect finalized quotes and incompatible split units",()=>{
+  const options={...rates,materials:[{...rates.materials[0],unit:"sq in"},rates.materials[1]]};
+  assert.equal(reviewPrices([[hide]],options).proposed[0][0].usage,"144");
+  const locked=reviewPrices([[hide]],{...options,final:true});
+  assert.equal(locked.state,"issue");
+  assert.equal(locked.changes.length,0);
+  const mixed={...hide,mix:[{...hide,material:blue,quantity:1}]};
+  assert.equal(reviewPrices([[mixed]],options).state,"issue");
 });

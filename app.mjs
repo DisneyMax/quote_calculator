@@ -2,7 +2,7 @@ import {validateBank,ledger,allocations,categoryAmounts} from "./banking.mjs";
 import {setupBank} from "./bank-ui.mjs";
 import {legacy,profile,locked,slug,formatter,contacts,published,identity,validateBusiness,checkMerge,defaults} from "./business.mjs";
 import {checkSteps,productionSteps,runningSteps,trackedMinutes,validateProduction,recordProduction,stepMillis,productionProgress} from "./production.mjs";
-import {productInput,validateCatalog,updateProductUsage,catalogEstimate} from "./catalog.mjs";
+import {reviewPrices,productInput,validateCatalog,updateProductUsage,catalogEstimate} from "./catalog.mjs";
 import {monthly} from "./forecast.mjs";
 import {monthToDate, contributesTo, cashBreakdown, paymentPriority, needsReview, confirmPurchase, attach, bundle, restoreDocuments, restoreSummary, verifyDocuments, documentBytes, paymentRows, balanceAfter, mergeOrder, orderId, cash, validateEntry} from "./books.mjs";
 import { dailyQueue, dueWork, triage, planSchedule, weeklyLoad, shiftDay, weekday } from "./calendar.mjs";
@@ -344,7 +344,6 @@ function syncCart(){
   byId("recipe-heading").textContent=multi?"First product recipe":"Production recipe";
   byId("save-product-recipe").hidden=multi||Boolean(activeVariantId);
   byId("start-product-quote").hidden=multi;
-  byId("refresh-rates").hidden=multi;
   byId("order-summary").hidden=!multi;
   byId("order-terms-hint").hidden=!multi;
   byId("remove-first").hidden=!multi;
@@ -585,15 +584,7 @@ function update() {
   syncBatchControls();
   syncQuoteDepositControls();
   const rows = Array.from(recipe.children);
-  const unitReview = byId("quote-unit-review");
-  const changedUnits = rows.filter(row => {
-    const snapshot = row.materialSnapshot;
-    const material = workspace.materials.find(item => item.id === snapshot?.id);
-    return material && canonicalStockUnit(material.unit) !== canonicalStockUnit(snapshot.unit);
-  });
-  unitReview.hidden = !changedUnits.length;
-  unitReview.textContent = changedUnits.length ? "The library unit changed for " + changedUnits.length +
-    (changedUnits.length === 1 ? " linked material." : " linked materials.") + " Open Review current rates to preview the conversion." : "";
+  refreshPriceStatus();
   const error = byId("error");
   byId("product-summary").textContent = byId("product").value.trim() || "Untitled product";
   clearQuoteFieldErrors();
@@ -1298,6 +1289,7 @@ function renderQuoteMaterialPicker() {
 byId("quote-material-search").addEventListener("input", renderQuoteMaterialPicker);
 
 function renderWorkspace() {
+  refreshPriceStatus();
   renderExtras();
   applyBusiness();
   renderActiveTimers();
@@ -2046,7 +2038,7 @@ function reviewMaterialConversion(previous, edited) {
   }
   const note = element("p", "Purchase cost stays " + formatMoney(previous.cost) +
     ". History and finalized quotes keep their original units. Linked recipes (" + recipes + ") and drafts (" + drafts +
-    ") can be converted in Review current rates.", "hint");
+    ") can be converted in Check for price changes.", "hint");
   reviewQuoteChange("Review material unit conversion", [list, note], "Convert and save", async () => {
     await persist({ ...workspace, materials: workspace.materials.map(item => item.id === converted.id ? converted : item) },
       "Material unit converted.");
@@ -4335,6 +4327,7 @@ function reviewQuoteChange(title, content, actionLabel, apply) {
   byId("quote-review-content").replaceChildren(...content);
   byId("apply-quote-review").textContent = actionLabel;
   byId("apply-quote-review").hidden = !apply;
+  quoteReviewDialog.querySelector('[value="cancel"]').textContent=apply?"Cancel":"Close";
   applyQuoteReview = apply;
   quoteReviewDialog.returnValue = "";
   quoteReviewDialog.showModal();
@@ -4346,51 +4339,64 @@ quoteReviewDialog.addEventListener("close", safely(async () => {
   if (quoteReviewDialog.returnValue === "apply") await apply?.();
 }));
 
+function priceReview(recipes){
+  return reviewPrices(recipes,{materials:workspace.materials,materialChoice,shopRateCost,
+    final:workspace.quotes.some(q=>q.id===openQuote&&q.final)});
+}
+
+function refreshPriceStatus(){
+  // Read only the pricing fields so incomplete customer or shipping details don't hide a warning.
+  const rows=Array.from(recipe.children,row=>{
+    const get=name=>row.querySelector('[data-field="'+name+'"]').value;
+    return {material:row.materialSnapshot,slot:row.choice?.slot,mix:row.choice?.mix,
+      label:get("label"),usage:normalizeDecimal(get("usage")),shopRate:row.shopRate,preset:row.dataset.preset,
+      rate:{cents:Math.round(Number(get("rateCost"))*100),units:get("rateUnits")}};
+  });
+  const review=priceReview([rows,...Array.from(byId("order-extras").children,box=>box.snapshot.recipe)]);
+  const status=byId("price-status");
+  const button=byId("refresh-rates");
+  button.disabled=!review.count;
+  button.title=review.count?"":"Add a library material or shop rate to check prices.";
+  status.hidden=!review.count;
+  status.dataset.state=review.state;
+  if(status.textContent!==review.status)status.textContent=review.status;
+}
+
 byId("refresh-rates").addEventListener("click", safely(() => {
-  const input = readQuote();
-  const proposed = useCurrentRates(input);
-  const skippedUnits = [];
-  const final = workspace.quotes.some(item => item.id === openQuote && item.final);
-  proposed.recipe = proposed.recipe.map(row => {
-    const item = workspace.materials.find(material => material.id === row.material?.id);
-    if (!item || canonicalStockUnit(item.unit) === canonicalStockUnit(row.material.unit)) return row;
-    try {
-      if (final) throw new Error("Create a draft to convert finalized quote units.");
-      const usage = convertStockQuantity(row.usage, row.material.unit, item.unit, 9);
-      return materialRow(item, { ...row, usage });
-    } catch (error) {
-      skippedUnits.push(row.label + " · " + error.message);
-      return row;
-    }
-  });
-  const previous = calculateQuote(input);
-  const revised = calculateQuote(proposed);
-  const rateText = rate => formatMoney(rate.cents) + " per " + rate.units;
-  const changes = proposed.recipe.flatMap((row, index) => {
-    const original = input.recipe[index];
-    const splitChanges=(row.mix??[]).flatMap((p,i)=>{
-      const old=original.mix[i];
-      return JSON.stringify(old.rate)===JSON.stringify(p.rate)?[]:[element("li",p.label+" · "+rateText(old.rate)+" → "+rateText(p.rate))];
-    });
-    const converted = original.material?.unit !== row.material?.unit;
-    if (!converted && JSON.stringify(original.rate) === JSON.stringify(row.rate)) return splitChanges;
-    const usage = converted ? " · usage " + original.usage + " " + original.material.unit +
-      " → " + row.usage + " " + row.material.unit : "";
-    return [element("li", row.label + " · " + rateText(original.rate) + " → " + rateText(row.rate) + usage),...splitChanges];
-  });
-  const content = [element("p", changes.length ? "Production cost " + formatMoney(previous.productionCents) +
-    " → " + formatMoney(revised.productionCents) + " · estimated profit " + formatMoney(previous.profitCents) +
-    " → " + formatMoney(revised.profitCents) : "No rate changes found.", "hint")];
-  for (const warning of skippedUnits) content.push(element("p", warning, "hint"));
-  if (changes.length) {
-    const list = element("ul");
-    list.append(...changes);
-    content.push(list);
+  const input=readQuote();
+  const parts=[firstItem(input),...(input.items?.slice(1)??[])];
+  const review=priceReview(parts.map(item=>item.recipe));
+  const {proposed,changes,missing,warnings,status}=review;
+  const content=[element("p",status,"price-status")];
+  content[0].dataset.state=review.state;
+  for(const m of missing)content.push(element("p",m.label+" · "+(m.kind==="material"?
+    "Choose a replacement in the recipe or add the material again from the library.":
+    "Select a replacement from Shop rates.")+" The saved rate is unchanged.","loss"));
+  for(const warning of warnings)content.push(element("p",warning,"loss"));
+  if(!changes.length){
+    if(review.state==="current")content.push(element("p","Checked "+review.count+" linked "+(review.count===1?"rate.":"rates."),"hint"));
+    reviewQuoteChange("Check for price changes",content,"",null);
+    return;
   }
-  reviewQuoteChange("Review current rates", content, "Apply rates", changes.length ? () => {
-    loadQuote(proposed, openQuote, true);
+  const updated=parts.map((item,i)=>({...item,recipe:proposed[i]}));
+  const revised=combineItems(updated[0],updated.slice(1));
+  const before=calculateQuote(input),after=calculateQuote(revised);
+  content.push(element("p","Production cost "+formatMoney(before.productionCents)+" → "+formatMoney(after.productionCents)+
+    " · estimated profit "+formatMoney(before.profitCents)+" → "+formatMoney(after.profitCents),"hint"));
+  const rateText=row=>row.material?formatMoney(row.rate.cents)+" per "+row.rate.units+" "+row.material.unit:
+    formatMoney(row.rate.cents*60/Number(row.rate.units))+" per hour";
+  const list=element("ul");
+  for(const {label,old,next,usage} of changes){
+    const conversion=usage?" · usage "+usage[0]+" "+old.material.unit+" → "+usage[1]+" "+next.material.unit:"";
+    list.append(element("li",label+" · "+rateText(old)+" → "+rateText(next)+conversion));
+  }
+  content.push(list,element("p","Applying updates only the open quote. The selling price stays the same.","hint"));
+  const snapshot=workspace;
+  reviewQuoteChange("Check for price changes",content,"Apply rates",()=>{
+    if(workspace!==snapshot)throw Error("Prices may have changed. Check again before applying.");
+    loadQuote(revised,openQuote,true);
     byId("refresh-rates").focus();
-  } : null);
+  });
 }));
 byId("solve-price").addEventListener("click", safely(() => {
   if (byId("solve-price").disabled) return;
@@ -5928,7 +5934,7 @@ byId("insight-export").onclick=safely(()=>{
 byId("add-order-item").onclick=safely(()=>{
   const product=workspace.products.find(p=>p.id===byId("pick-product").value);
   if(!product) return;
-  const item=catalogRates(productInput(product,byId("pick-variant").value));
+  const item=productInput(product,byId("pick-variant").value);
   if(!byId("product").value.trim() && !recipe.children.length && !byId("order-extras").childElementCount){
     const base=readQuote();
     loadQuote({...base,...orderItem(item,"first"),customer:{...base.customer,...item.customer}},openQuote,true);
@@ -5976,9 +5982,9 @@ function catalogRates(input){
   return result;
 }
 
-function startProduct(product,variantId,fromCatalog=false){
+function startProduct(product,variantId,fromCatalog=false,ratesReviewed=false){
   const input=productInput(product,variantId);
-  const current=fromCatalog?catalogRates(input):useCurrentRates(input);
+  const current=ratesReviewed?catalogRates(input):input;
   if(fromCatalog && byId("catalog-quantity").value) current.quantity=byId("catalog-quantity").valueAsNumber;
   if(current.useBatches===false) current.batch={started:current.quantity,sellable:current.quantity};
   calculateQuote(current);
@@ -6167,7 +6173,7 @@ function catalogRow(product,variant){
     if(saved.useBatches===false) saved.batch={started:saved.quantity,sellable:saved.quantity};
     const current=catalogRates(saved);
     const {quote,old,labor,machine,weekly,changes,suggested,signature}=catalogEstimate(saved,current,workspace.capacity);
-    const start=action("Start quote",()=>startProduct(product,variant?.id,true));
+    const start=action("Start quote",()=>startProduct(product,variant?.id,true,entry.reviewed===signature));
     start.classList.add("primary-action");
     controls.prepend(start);
     const needs=quoteMaterialNeeds(quote.lines,workspace.materials,reservations());

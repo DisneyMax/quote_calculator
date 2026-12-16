@@ -83,3 +83,13 @@ Open **Material library → Unquoted production history** or the linked job’s 
 Changing the quantity scales the recorded totals proportionally. Previously saved runs may lack the original recipe rules. Review batch costs, setup time and color totals before saving. New records preserve known once-per-order amounts. Existing rates are retained for unchanged materials. Substitutes use current library rates and must use the same unit as the original linked line. For another unit, remove that line, add the material and enter the new total in its own unit.
 
 Review **Production cost** and stock changes, then choose **Save changes**. The calculator posts only the difference and recalculates linked job costs without changing the customer’s quote or payments. Undo reverses the corrected run. Runs that have already been undone cannot be edited.
+
+## Check recipe prices
+
+The Production recipe section checks linked materials and shop rates automatically when you load a saved recipe or quote and when you change the library or shop rates. **Check for price changes** is disabled for empty recipes and custom costs without links.
+
+- Green means the linked rates match.
+- Amber shows price or unit changes available for review.
+- Red identifies missing links or incompatible selections. Missing rates retain their saved values. Replace missing items or resolve incompatible units in the recipe.
+
+Open **Check for price changes** to compare rates, production cost and estimated profit. **Apply rates** updates the open quote without changing the selling price. Save your quote or update the recipe separately to keep the change. Cancel leaves the original costs in place. Starting a new quote from a catalog entry you already reviewed uses those reviewed rates.

@@ -86,3 +86,15 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 | Scenario | Steps | Required outcome |
 |---|---|---|
 | SLOTS | Save a 3–4 oz recipe. Quote five units with two olive, use only olive at completion, then record a mixed run, change red to olive, reject excess usage, save, reload and undo. | Heavy leather is excluded, the mixed cost is $7, both colors appear in reservations, the correction returns 0.3 red and consumes 0.3 more olive, and undo preserves prior usage. |
+
+### Automatic recipe price checks
+
+| Scenario | Steps | Required outcome |
+|---|---|---|
+| PRICECHECK | Check empty and custom-only recipes, save a library recipe, raise the price, reload the recipe, cancel then apply and delete the material. | Only linked rows enable checking. The status identifies current, changed and missing rates. Only applying updates the open quote. The saved recipe and selling price stay unchanged. |
+
+### Bookkeeping layout
+
+| Scenario | Steps | Required outcome |
+|---|---|---|
+| BOOKALIGN | Compare short and long unpaid job names in Today and Bookkeeping at 1104, 860 and 375 pixels. | Buttons align in a dedicated column on desktop and below details on mobile without horizontal overflow. |
