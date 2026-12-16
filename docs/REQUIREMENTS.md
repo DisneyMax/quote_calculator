@@ -98,3 +98,4 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 | Scenario | Steps | Required outcome |
 |---|---|---|
 | BOOKALIGN | Compare short and long unpaid job names in Today and Bookkeeping at 1104, 860 and 375 pixels. | Buttons align in a dedicated column on desktop and below details on mobile without horizontal overflow. |
+| MATERIALALIGN | Expand and collapse More on a long material name with a supplier link at desktop and phone widths. | Record stock and More stay aligned. Supplier and Edit material share a row and height, and no controls overflow. |

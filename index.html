@@ -343,6 +343,12 @@
         <summary>Import materials</summary>
         <p class="hint">Choose a Rocky Mountain Leather Supply or BuckleGuy order confirmation, a BuckleGuy invoice, or a material CSV or JSON file. Review the rows and choose whether to update matching materials. Recognized PDF orders are saved to Bookkeeping for review even if you discard material drafts. CSV and JSON imports only affect the library.</p>
         <div class="actions">
+          <details>
+            <summary>Record paid supplier receipts automatically</summary>
+            <p class="hint">Set the account and actual payment date before importing receipts with the same payment details. Unclear or conflicting totals stay in Needs review.</p>
+            <label>Receipt payment account<input id="material-import-account" list="book-account-options"></label>
+            <label>Receipt payment date<input id="material-import-paid" type="date"></label>
+          </details>
           <label class="file-control">Order PDF, material CSV, or JSON<input id="material-import-files" type="file" accept=".pdf,.csv,.json" multiple></label>
           <button type="button" id="material-import-template">Download CSV template</button>
         </div>
@@ -409,7 +415,7 @@
           <img id="material-photo" alt="Material photo preview">
           <button type="button" id="remove-material-photo">Remove photo</button>
         </div>
-        <div class="actions"><button id="material-submit">Add material</button><button type="button" id="cancel-material">Cancel</button></div>
+        <div class="actions"><button id="material-submit">Add material</button><button type="submit" id="material-save-expense">Save and record expense</button><button type="button" id="cancel-material">Cancel</button></div>
       </form>
       <div id="materials"></div>
     </section>
