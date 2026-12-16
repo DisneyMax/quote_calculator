@@ -219,6 +219,7 @@ Phase 24 is verified. Phases 25–29 cover bookkeeping. The previous roadmap con
 | 26. Matching | Local checks passed | Match payments and purchases, pair transfers and audit corrections. |
 | 27. Expense automation | Local checks passed | Rules, receipts, splits and personal spending. |
 | 28. Reconciliation | Local checks passed | Statement close, reporting and evidence exports. |
+| 28.5. Unquoted production | Verified | Record complimentary items and standalone usage, deduct stock and include linked costs in actuals. |
 | 29. Marketplace payouts | Planned | Batch settlements and integration assessment. |
 | 30. Customer portal | Planned | Share a specific quote revision and collect a decision online. |
 | 31. Analytics and forecasting | Planned | Use actual sales, costs and capacity to improve the monthly plan. |
@@ -302,6 +303,16 @@ Extend the existing register, jobs, materials and backup flow. Keep imports loca
 - Phase 27 checked mixed vendor rules, receipt storage, incorrect split rejection, exact allocation and exclusion of personal purchases from business cash.
 - Phase 28 checked both balance directions, an incorrect $5 difference and a balanced period. Restored linked records into a clean browser and compared attachment bytes. Distinct bank histories require separate full recovery. Remote CI was not run for these local changes.
 - See the [bookkeeping workflow](docs/BOOKKEEPING.md), [acceptance checks](docs/REQUIREMENTS.md) and [testing guide](docs/TESTING.md).
+
+## Phase 28.5 · Unquoted production and inventory consumption
+
+Verified locally on December 16, 2026. All 84 Node tests and 44 browser scenarios passed, including EXTRA.
+
+- Start from Material library, an accepted or completed job, or the job actuals dialog. Select a saved product, variant or individual material. Review editable run totals, reason and optional note.
+- Deduct linked material quantities immediately, grouped by material. Block physical shortages and require confirmation for reservation conflicts. Keep run history with rates, costs and stock movement references in the workspace backup.
+- Include linked runs in actual production cost, labor, machine use and profitability. Allocate supplemental cost by sales value for multi-item orders, using unit counts for zero-value orders. Keep customer documents and repeat recipes unchanged.
+- Standalone runs have no job or automatic cash transaction. Undo production is available in the library history and job actuals. Confirming posts compensating stock movements and removes the run from job economics. History retains the original run and reversal timestamp. Missing materials or unverifiable movements block the entire reversal.
+- Undo verification on December 16, 2026 covered cancellation, repeat attempts, later movements, unit changes, leather ranges, labor, payments and reload persistence.
 
 ## Phase 29 · Marketplace payouts and future integrations
 

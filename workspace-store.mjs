@@ -1,12 +1,12 @@
 import {locked, profile} from "./business.mjs";
 export const workspaceKey = "dacha-craft-workspace-v1";
 export const workspaceVersion = 2;
-export const workspaceCollections = ["materials", "quotes", "plans", "products", "customers", "transactions", "purchaseOrders"];
+export const workspaceCollections = ["materials", "quotes", "plans", "products", "customers", "transactions", "purchaseOrders", "unquoted"];
 
 export function emptyWorkspace() {
   return {
     version: workspaceVersion, revision: 0,
-    purchaseOrders: [], transactions: [], materials: [], quotes: [], plans: [], products: [], customers: [], shopRates: null,
+    unquoted: [], purchaseOrders: [], transactions: [], materials: [], quotes: [], plans: [], products: [], customers: [], shopRates: null,
   };
 }
 
@@ -14,7 +14,7 @@ export function validateWorkspace(source, validateRecords) {
   if (source?.version !== 1 && source?.version !== workspaceVersion) {
     throw new Error("Unsupported backup version.");
   }
-  source = { purchaseOrders: [], transactions: [], ...source };
+  source = { unquoted: [], purchaseOrders: [], transactions: [], ...source };
   const data = source.version === 1
     ? { ...source, version: workspaceVersion, revision: 0, products: source.products ?? [], customers: source.customers ?? [] }
     : source;

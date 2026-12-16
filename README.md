@@ -56,3 +56,11 @@ Run `npm run test:all` after installing development dependencies. Open `test-res
 ## Backlog
 
 - Revisit the customer quote’s visual design later. The current customer preview and Print / Save as PDF workflow are sufficient for now.
+
+## Record complimentary items and other unquoted production
+
+In **Quotes and jobs**, choose **Add unquoted production** on an accepted or completed order. For example, select **Complimentary item**, choose a saved keychain recipe and enter 2. Review the totals for both keychains, including any labor and machine minutes. Changing quantity resets the suggested amounts. For a single material, enter the total consumed in the material's own unit.
+
+**Record production** immediately deducts library stock. A warning requires confirmation if a reservation would be affected. Usage cannot exceed the lower stock estimate. Enter only the original order's consumption when recording job actuals. Linked extras count toward actual cost and profit without changing the customer's bill, receipts or the original recipe.
+
+For samples, waste or personal use, open **Material library → Record unquoted production** and leave the order set to **Standalone**. Review both standalone and linked runs under **Unquoted production history**. Recording a run does not create a cash transaction. To correct a mistake, expand the run in **Unquoted production history** or in the job’s actuals. Choose **Undo production**, review the stock and cost changes, then select **Confirm undo**. The calculator adds back the original deduction in the material’s current unit, removes linked costs and time from actuals, and marks the run **Undone**. Later stock movements stay in place. If you already adjusted stock manually for the mistake, review the preview carefully to avoid adding it back twice. Undo requires the original materials and stock movement records.

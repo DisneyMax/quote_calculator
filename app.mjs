@@ -103,6 +103,8 @@ async function persist(next, message) {
     } catch (error) {
       if (!(error instanceof WorkspaceConflict) || byId("workspace-conflict-dialog").open) throw error;
       const latest = store.read();
+      if(extraHistory(next).length>extraHistory(expected.data).length ||
+         extraHistory(next).filter(r=>r.entry.undoneAt).length>extraHistory(expected.data).filter(r=>r.entry.undoneAt).length) throw Error("Stock or reservations may have changed in another tab. Reload and review production again.");
       if(profile(expected.data).currency!==profile(latest.data).currency) throw Error("The currency changed in another tab. Reload before saving.");
       if(next.bank!==expected.data.bank && (latest.raw!==expected.raw)) throw Error("Bank review changed in another tab. Reload before saving bank activity.");
       const review = reviewWorkspaceChanges(expected.data, next, latest.data);
@@ -1158,6 +1160,7 @@ function renderQuoteMaterialPicker() {
 byId("quote-material-search").addEventListener("input", renderQuoteMaterialPicker);
 
 function renderWorkspace() {
+  renderExtras();
   applyBusiness();
   renderActiveTimers();
   renderPurchasing();
@@ -2075,7 +2078,7 @@ function renderSavedQuotes() {
     if (stage==="cancelled" && paymentFilter) continue;
     if (paymentFilter === "due" && (!item.final || balance <= 0)) continue;
     if (paymentFilter === "paid" && (!item.final || total <= 0 || balance !== 0)) continue;
-    if (actualsFilter === "pending" && (stage !== "completed" || item.actualJob || !item.input.recipe.length)) continue;
+    if (actualsFilter === "pending" && (stage !== "completed" || item.actualJob || (!item.input.recipe.length && !item.unquoted?.some(e=>!e.undoneAt)))) continue;
     if (actualsFilter === "recorded" && !item.actualJob) continue;
     groups[stage].push(item);
   }
@@ -2113,7 +2116,8 @@ document.addEventListener("click", event => {
 
 function savedQuoteRow(item, stage, detail=false) {
   const quote = calculateQuote(item.input);
-  const hasCosts = quote.lines.length > 0;
+  const activeRuns=item.unquoted?.filter(e=>!e.undoneAt).length;
+  const hasCosts = quote.lines.length > 0 || !!activeRuns;
   const customer = () => previewCustomerQuote(item.input, "saved-view", item.savedAt, false, null, null, item);
   const review = () => openSavedQuote(item);
   const internal = () => previewCustomerQuote(item.input, "saved-view", item.savedAt, true, null, null, item);
@@ -2158,6 +2162,7 @@ function savedQuoteRow(item, stage, detail=false) {
   if (stage !== "cancelled" && stage !== "draft" && balance > 0) {
     paymentActions.append(action("Preview payment request", () => openPaymentRequest(item)));
   }
+  if (stage==="accepted" || stage==="completed") paymentActions.append(action("Add unquoted production",()=>openExtra(item.id)));
   if (canEditCompletedShipping(item)) {
     paymentActions.append(action(item.additionalShippingCents ? "Edit shipping charge" : "Add shipping to balance",
       () => openCompletedShipping(item)));
@@ -2175,8 +2180,8 @@ function savedQuoteRow(item, stage, detail=false) {
     await persist({ ...workspace, quotes: [...workspace.quotes, copy] }, "Quote duplicated.");
     openSavedQuote(copy, false, true);
   }));
-  const linked=payments.length||workspace.transactions.some(t=>t.job===item.id);
-  const remove = action(linked?"Deletion unavailable · linked transactions":"Delete quote", () => requestQuoteDeletion(item));
+  const linked=item.unquoted?.length||payments.length||workspace.transactions.some(t=>t.job===item.id);
+  const remove = action(item.unquoted?.length?"Deletion unavailable · production recorded":linked?"Deletion unavailable · linked transactions":"Delete quote", () => requestQuoteDeletion(item));
   remove.disabled=!!linked;
   remove.classList.add("quote-delete-action");
   options.append(remove);
@@ -2220,7 +2225,7 @@ function savedQuoteRow(item, stage, detail=false) {
     fact.append(element("dt", label), element("dd", value));
     facts.append(fact);
   }
-  const statuses = [quoteStageLabels[stage], productionProgress(item), item.input.customer?.reference,
+  const statuses = [quoteStageLabels[stage], activeRuns && activeRuns+" unquoted "+(activeRuns===1?"run":"runs"), productionProgress(item), item.input.customer?.reference,
     stage==="cancelled" ? "Cancelled "+quoteDate(new Date(item.cancelledAt)) : item.final && balance > 0 ? (balance < orderTotal ? "Partially paid" : payments.length ? "Refunded" : "Unpaid") : item.final && orderTotal > 0 ? "Paid in full" : "",
     item.actualJob ? "Actuals recorded" : stage === "completed" && hasCosts ? "Actuals pending" : "",
     reservationStatus(item), item.stockRecordedAt ? "Stock usage recorded" : ""].filter(Boolean);
@@ -2408,6 +2413,7 @@ byId("delete-quote-dialog").addEventListener("close", safely(async event => {
   if (dialog.returnValue !== "delete") return;
   const item = workspace.quotes.find(quote => quote.id === id);
   if (!item) return;
+  if (item.unquoted?.length) throw Error("This job has production history and cannot be deleted.");
   if (quotePayments(item).length || workspace.transactions.some(row=>row.job===id)) throw Error("This job has bookkeeping history and cannot be deleted.");
   await persist({ ...workspace, quotes: workspace.quotes.filter(quote => quote.id !== id) }, `Quote deleted for ${item.input.product}.`);
   if (openQuote === id) newQuote();
@@ -2603,6 +2609,7 @@ let quoteUsageId = null;
 
 function openQuoteUsage(item, correcting = false) {
   quoteUsageId = item.id;
+  renderExtras(item);
   const quote = calculateQuote(item.input);
   const recorded = Boolean(item.actualJob) && !correcting;
   const needs = quoteMaterialNeeds(quote.lines,workspace.materials,reservations(),item.id);
@@ -2754,7 +2761,7 @@ function displayActualQuantity(value) {
 }
 
 function actualStockUses(actual) {
-  return quoteMaterialNeeds(actual.lines, workspace.materials).map(need => {
+  return quoteMaterialNeeds(actual.lines.filter(l=>!l.extraId), workspace.materials).map(need => {
     if (need.movementQuantity==="0") throw Error(need.label+" usage is too small to deduct. Use a smaller inventory unit.");
     return {id:need.id,unit:need.unit,amount:need.movementQuantity};
   });
@@ -3743,6 +3750,7 @@ function validateBackup(source) {
 function validateWorkspaceRecords(data) {
   validateBusiness(profile(data));
   validateBank(data);
+  validateExtras(data);
   for(const order of data.quotes){
     if(order.business) validateBusiness(order.business,true);
     if(order.final&&identity(order,profile(data)).currency!==profile(data).currency) throw Error("Order currency mismatch.");
@@ -4353,10 +4361,11 @@ byId("import-backup").addEventListener("change", async event => {
     await verifyDocuments(incoming,documents);
     const current = workspace;
     const merge = previewWorkspaceMerge(current, incoming);
+    checkProductionMerge(incoming,merge.next);
     const counts = element("ul");
     const choices = element("div");
     const replacements = [];
-    const labels = { purchaseOrders:"Purchase orders",transactions:"Transactions", materials: "Materials", quotes: "Quotes and jobs", plans: "Monthly plans", products: "Recipes", customers: "Customers" };
+    const labels = { unquoted:"Unquoted runs", purchaseOrders:"Purchase orders",transactions:"Transactions", materials: "Materials", quotes: "Quotes and jobs", plans: "Monthly plans", products: "Recipes", customers: "Customers" };
     let additions = 0;
     if(incoming.bank && !current.bank){
       merge.next.bank=incoming.bank;
@@ -4370,7 +4379,7 @@ byId("import-backup").addEventListener("change", async event => {
       additions += info.additions;
       counts.append(element("li", label + " · add " + info.additions + " · skip identical " + info.skipped +
         " · keep current on conflict " + info.conflicts.length));
-      if (["materials","quotes","transactions","purchaseOrders"].includes(key)) continue;
+      if (["materials","quotes","transactions","purchaseOrders","unquoted"].includes(key)) continue;
       for (const id of info.conflicts) {
         const original = current[key].find(item => item.id === id);
         const record = incoming[key].find(item => item.id === id);
@@ -5686,7 +5695,7 @@ function renderInsights(){
     details.open=!rows.length;
     details.append(element("summary","Missing actuals ("+pending.length+")"));
     for(const job of pending){
-      const canRecord=job.input.recipe.length>0;
+      const canRecord=job.input.recipe.length>0 || !!job.unquoted?.some(e=>!e.undoneAt);
       details.append(record(job.input.product,[job.input.customer?.name,completionDate(job),!canRecord&&"No production recipe"].filter(Boolean).join(" · "),
         [canRecord?action("Record actuals",()=>openQuoteUsage(job)):jobLink(job,"Open job")]));
     }
@@ -6345,6 +6354,178 @@ function leaveSettings(){
   loadSettings(profile(workspace));
   return true;
 }
+
+import {reasons,productionLines,history as extraHistory,validateExtras,previewExtra,saveExtra,undoExtra,checkProductionMerge} from "./unquoted.mjs";
+
+function extraUnit(line){
+  return line.material?.unit || (["labor","ownerLabor","machine"].includes(line.category)?"min":"units");
+}
+function extraJobName(job){
+  return [job.input.product,job.input.customer?.name,job.input.customer?.reference,job.savedAt?.slice(0,10)].filter(Boolean).join(" · ");
+}
+function renderExtras(item){
+  const box=byId(item?"extra-job-history":"extra-history");
+  const rows=extraHistory(workspace).filter(r=>!item||r.job===item);
+  box.replaceChildren();
+  if(!rows.length){
+    if(!item)box.append(element("p","No production recorded yet.","hint"));
+    return;
+  }
+  const active=rows.filter(r=>!r.entry.undoneAt);
+  if(item&&active.length)box.append(element("p","Unquoted costs included in actuals · "+formatMoney(active.reduce((n,r)=>n+r.entry.cost,0))+
+    ". Stock already deducted. Leave these quantities out of the job totals below.","hint"));
+  for(const {entry,job} of rows){
+    const row=element("details");
+    row.append(element("summary",[new Date(entry.at).toLocaleString(),entry.reason,entry.quantity+" × "+entry.product,formatMoney(entry.cost)].join(" · ")+(entry.undoneAt?" · Undone":"")));
+    if(!item)row.append(job?jobLink(job,extraJobName(job)):element("p","Standalone"));
+    if(entry.note)row.append(element("p",entry.note));
+    const list=element("ul");
+    for(const l of entry.lines)list.append(element("li",(l.label||l.category)+" · "+l.usage+" "+extraUnit(l)));
+    row.append(list);
+    if(entry.undoneAt)row.append(element("p","Undone "+new Date(entry.undoneAt).toLocaleString()+" · excluded from costs","hint"));
+    else row.append(action("Undo production",()=>confirmUndoRun(entry.id)));
+    box.append(row);
+  }
+}
+
+function confirmUndoRun(id){
+  const dialog=byId("undo-run");
+  const preview=byId("undo-run-preview");
+  const error=byId("undo-run-error");
+  const save=byId("undo-run-save");
+  const cancel=byId("undo-run-cancel");
+  const original=workspace;
+  preview.replaceChildren();
+  error.textContent="";
+  cancel.disabled=save.disabled=false;
+  cancel.onclick=()=>dialog.close();
+  dialog.oncancel=e=>{if(cancel.disabled)e.preventDefault();};
+  dialog.showModal();
+  try{
+    const {entry,stock,job}=undoExtra(original,id);
+    preview.append(element("strong",entry.quantity+" × "+entry.product+" · "+entry.reason),
+      element("p",job?"Remove "+formatMoney(entry.cost)+" from job costs for "+extraJobName(job)+".":"Standalone run · no job costs to change."));
+    for(const s of stock)preview.append(element("p",s.name+" · restore "+s.amount+" "+s.unit+" · on hand "+s.before+" → "+s.after));
+    if(!stock.length)preview.append(element("p","This run had no stock deductions."));
+  }catch(e){error.textContent=e.message;save.disabled=true;return;}
+  save.onclick=async()=>{
+    if(save.disabled)return;
+    cancel.disabled=save.disabled=true;
+    try{
+      if(original!==workspace)throw Error("Stock or jobs changed. Reopen the run to review the updated quantities.");
+      await persist(undoExtra(workspace,id).next,"Production undone.");
+      dialog.close();
+      if(byId("quote-usage-dialog").open){
+        renderExtras(workspace.quotes.find(q=>q.id===quoteUsageId));
+        updateJobActuals();
+      }
+    }catch(e){error.textContent=e.message;}
+    finally{cancel.disabled=false;}
+  };
+}
+
+const extraDialog=byId("extra-dialog");
+const extraForm=byId("extra-form");
+const extraSource=byId("extra-source");
+const extraJob=byId("extra-job");
+const extraCount=byId("extra-count");
+let extraSession;
+function openExtra(jobId=""){
+  extraForm.reset();
+  extraSession={data:workspace,id:crypto.randomUUID(),sources:[],lines:[]};
+  choices(extraJob,"Standalone · no order",workspace.quotes.filter(q=>["accepted","completed"].includes(quoteWorkflowStage(q))).map(q=>[extraJobName(q),q.id]));
+  extraJob.value=jobId;
+  extraJob.disabled=!!jobId;
+  byId("extra-reason").replaceChildren(...reasons.map(r=>new Option(r,r)));
+  extraSource.replaceChildren(new Option("Choose a recipe or material",""));
+  function group(label,entries){
+    if(!entries.length)return;
+    const group=element("optgroup");
+    group.label=label;
+    for(const source of entries)group.append(new Option(source.name,String(extraSession.sources.push(source))));
+    extraSource.append(group);
+  }
+  group("Products",workspace.products.flatMap(p=>[null,...(p.variants??[])].map(v=>({
+    name:[p.input.product,v?.name].filter(Boolean).join(" · "),input:()=>catalogRates(productInput(p,v?.id))
+  }))));
+  group("Materials",workspace.materials.map(m=>({name:materialOptionLabel(m),input:()=>({
+    useBatches:false,recipe:[materialRow(m,{id:crypto.randomUUID()})]
+  })})));
+  buildExtraLines();
+  extraDialog.showModal();
+}
+function buildExtraLines(){
+  const session=extraSession;
+  session.lines=[];
+  const container=byId("extra-lines");
+  container.replaceChildren();
+  const source=session.sources[Number(extraSource.value)-1];
+  session.product=source?.name;
+  session.error="";
+  if(source&&extraCount.validity.valid){
+    try{
+      session.lines=productionLines(source.input(),extraCount.valueAsNumber);
+      container.append(element("strong","Total used for this run"),element("p","Changing quantity resets these amounts. Only library materials reduce stock.","hint"));
+      for(const line of session.lines){
+        const label=element("label",(line.label||line.category)+" ("+extraUnit(line)+")"+(line.material?.id?"":" · cost only"));
+        const input=element("input");
+        Object.assign(input,{type:"number",step:"any",min:"0",required:true,value:line.usage});
+        input.oninput=()=>{line.usage=input.value;previewRun();};
+        label.append(input);
+        container.append(label);
+      }
+    }catch(error){session.error=error.message;}
+  }
+  previewRun();
+}
+function runEntry(){
+  const s=extraSession;
+  if(s.data!==workspace)throw Error("Stock or jobs changed. Close and reopen production to review current quantities.");
+  return {id:s.id,product:s.product,quantity:extraCount.valueAsNumber,lines:s.lines,at:new Date().toISOString(),
+    reason:byId("extra-reason").value,note:byId("extra-note").value.trim()};
+}
+function previewRun(){
+  const box=byId("extra-preview");
+  box.replaceChildren();
+  byId("extra-confirm").checked=false;
+  byId("extra-warning").hidden=true;
+  byId("extra-save").disabled=true;
+  byId("extra-error").textContent=extraSession.error;
+  if(extraSession.error||!extraSession.product||!extraCount.validity.valid)return;
+  try{
+    const {cost,stock}=previewExtra(workspace,runEntry(),extraJob.value);
+    box.append(element("strong","Production cost · "+formatMoney(cost.productionCents)));
+    for(const s of stock)box.append(element("p",s.name+" · use "+s.amount+" "+s.unit+" · on hand "+s.before+" → "+s.after,s.warning?"loss":"hint"));
+    if(!stock.length)box.append(element("p","No stock will be deducted.","hint"));
+    byId("extra-warning").hidden=!stock.some(s=>s.warning);
+    byId("extra-save").disabled=false;
+  }catch(error){byId("extra-error").textContent=error.message;}
+}
+byId("extra-open").onclick=()=>openExtra();
+byId("extra-add").onclick=()=>openExtra(quoteUsageId);
+byId("extra-cancel").onclick=()=>extraDialog.close();
+extraSource.onchange=extraCount.oninput=buildExtraLines;
+extraJob.onchange=previewRun;
+extraDialog.oncancel=e=>{if(extraSession.busy)e.preventDefault();};
+extraForm.onsubmit=async e=>{
+  e.preventDefault();
+  const session=extraSession;
+  if(session.busy)return;
+  session.busy=true;
+  const fields=[...extraForm.elements].filter(f=>!f.disabled);
+  try{
+    const entry=runEntry();
+    const next=saveExtra(workspace,entry,extraJob.value,byId("extra-confirm").checked);
+    fields.forEach(f=>f.disabled=true);
+    await persist(next,"Production recorded. Customer total unchanged.");
+    extraDialog.close();
+    if(byId("quote-usage-dialog").open){
+      renderExtras(workspace.quotes.find(q=>q.id===quoteUsageId));
+      updateJobActuals();
+    }
+  }catch(error){byId("extra-error").textContent=error.message;}
+  finally{session.busy=false;fields.forEach(f=>f.disabled=false);}
+};
 
 const bankUI=setupBank({get:()=>workspace,save:persist,el:element,format:n=>formatMoney(n),rows:registerRows,
   filtered:bookEntries,bundle,cash,currency:()=>profile(workspace).currency,

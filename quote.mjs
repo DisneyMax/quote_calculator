@@ -201,6 +201,18 @@ export function applyActualsToRecipe(template, job, amounts) {
 export function jobEconomics(job, recorded=job.actualJob) {
   const {input}=job;
   const {estimated,actual}=calculateActualJob(input,recorded.amounts);
+  // Supplemental runs are already deducted. Only include them in economic results.
+  const extraLines=(job.unquoted??[]).filter(entry=>!entry.undoneAt).flatMap(entry=>
+    calculateQuote({quantity:1,batch:{started:1,sellable:1},priceCents:0,recipe:entry.lines}).lines.map(line=>({
+      ...line,orderItemId:null,extraId:entry.id,label:entry.product+" · "+(line.label||line.category)
+    })));
+  const extraCost=extraLines.reduce((n,line)=>n+line.amountCents,0);
+  actual.lines.push(...extraLines);
+  actual.productionCents+=extraCost;
+  integer(actual.productionCents,"Production total");
+  actual.profitCents-=extraCost;
+  actual.profitPerUnitCents=actual.profitCents/input.quantity;
+  actual.actualMargin=actual.customerTotalCents?actual.profitCents/actual.customerTotalCents:null;
   const charged={...input,shippingChargeCents:(input.shippingChargeCents??0)+(job.additionalShippingCents??0)};
   const order=calculateQuote(charged);
   const payments=job.payments??(job.payment?[job.payment]:[]);
@@ -224,11 +236,11 @@ export function jobEconomics(job, recorded=job.actualJob) {
   const differences=actual.lines.map((line,i)=>({
     label:line.label||line.category, category:line.category,
     unit:line.material?.unit||(["labor","ownerLabor","machine"].includes(line.category)?"min":"units"),
-    quoted:estimated.lines[i].totalUsage,used:line.totalUsage,
-    delta:Number(line.totalUsage)-Number(estimated.lines[i].totalUsage),
-    cost:line.amountCents-estimated.lines[i].amountCents
+    quoted:estimated.lines[i]?.totalUsage??"0",used:line.totalUsage,
+    delta:Number(line.totalUsage)-Number(estimated.lines[i]?.totalUsage??0),
+    cost:line.amountCents-(estimated.lines[i]?.amountCents??0)
   })).filter(row=>row.delta!==0);
-  return {job,estimated,actual,revenue,profit,shipping,fees,tax,
+  return {job,estimated,actual,extraCost,revenue,profit,shipping,fees,tax,
     shippingSource:recorded.shippingCents==null?"quoted":"recorded",
     feeSource:recorded.feeCents!=null?"recorded":paidFeesKnown?"payments":"estimated",
     outstanding:order.customerTotalCents-paid,
@@ -276,8 +288,8 @@ export function productResults(row){
   if(!row.job.input.items) return [row];
   return itemResults(row.job.input,row.actual,row.profit,row.revenue).map(part=>{
     const owner=row.actual.lines.filter(line=>line.orderItemId===part.item.id && line.category==="ownerLabor");
-    const ownerMinutes=owner.reduce((sum,line)=>sum+line.minutes,0);
-    const ownerCost=owner.reduce((sum,line)=>sum+line.amountCents,0);
+    const ownerMinutes=part.extraMinutes+owner.reduce((sum,line)=>sum+line.minutes,0);
+    const ownerCost=part.extraOwner+owner.reduce((sum,line)=>sum+line.amountCents,0);
     return {...row,job:{...row.job,input:part.item},profit:part.profit,revenue:part.revenue,ownerMinutes,
       ownerEarnings:ownerMinutes?part.profit+ownerCost:0};
   });
@@ -369,6 +381,11 @@ export function validateOrder(order){
 
 export function itemResults(input,quote=calculateQuote(input),profit=quote.profitCents,revenue=quote.customerTotalCents){
   let weight=0,allocated=0,booked=0;
+  const extras=quote.lines.filter(l=>l.extraId);
+  const owner=extras.filter(l=>l.category==="ownerLabor");
+  const additional=extras.reduce((n,l)=>n+l.amountCents,0);
+  const extraLabor=owner.reduce((n,l)=>n+l.amountCents,0);
+  const extraTime=owner.reduce((n,l)=>n+l.minutes,0);
   const shared=profit+quote.productionCents-quote.itemSubtotalCents;
   const denominator=quote.itemSubtotalCents||input.quantity;
   return input.items.map(item=>{
@@ -376,11 +393,14 @@ export function itemResults(input,quote=calculateQuote(input),profit=quote.profi
     weight+=quote.itemSubtotalCents?sale:item.quantity;
     const target=Math.round(shared*weight/denominator);
     const targetRevenue=Math.round(revenue*weight/denominator);
-    const cost=quote.lines.filter(l=>l.orderItemId===item.id).reduce((n,l)=>n+l.amountCents,0);
+    const basis=quote.itemSubtotalCents?sale:item.quantity;
+    const share=n=>Math.round(n*weight/denominator)-Math.round(n*(weight-basis)/denominator);
+    const extraMinutes=extraTime*basis/denominator,extraOwner=share(extraLabor);
+    const cost=share(additional)+quote.lines.filter(l=>l.orderItemId===item.id).reduce((n,l)=>n+l.amountCents,0);
     const amount=sale-cost+target-allocated;
     const net=targetRevenue-booked;
     allocated=target;
     booked=targetRevenue;
-    return {item,sale,cost,profit:amount,revenue:net,margin:net>0?amount/net:null};
+    return {item,sale,cost,extraMinutes,extraOwner,profit:amount,revenue:net,margin:net>0?amount/net:null};
   });
 }

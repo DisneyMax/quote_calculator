@@ -75,3 +75,9 @@ Open `test-results/index.html` after a full run. It lists per-case outcomes, sou
 ## Adding a feature
 
 Add a requirement row with a unique uppercase ID, user action and observable outcome. Add a matching scenario with deterministic fixtures and assertions for both success and rejection when relevant. Add domain tests for calculation boundaries and persistence. Verify reload, old records, private information and mobile behavior when applicable. Keep the project plan and this inventory current.
+
+## Phase 28.5 verification
+
+Run `node --test unquoted.test.mjs` for linked labor and stock costs, duplicate IDs, reservation overrides, insufficient stock, aggregation, backup consistency and multi-product allocation. Run `node qa/run.mjs EXTRA` for the browser path from a library import through a complimentary recipe, job actuals and standalone fractional waste. The scenario checks the original quote input after stock posting. Use the full suite for customer documents and general regression coverage.
+
+The EXTRA browser scenario also checks cancellation, confirmed reversals from both history views, unchanged quote data and reversal persistence. The unit suite verifies restoration of profitability and owner minutes, rounded deductions, converted leather ranges, later receipts, payment preservation, duplicate undo prevention and missing stock records.

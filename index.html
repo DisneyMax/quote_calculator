@@ -302,7 +302,9 @@
         <label>Search materials<input id="material-search" type="search" placeholder="Name, supplier, or SKU"></label>
         <label>Stock filter<select id="material-stock-filter"><option value="all">All materials</option><option value="low">Low stock</option><option value="available">Available for new orders</option><option value="reserved">Reserved</option><option value="short">Reservation shortages</option></select></label>
       </div>
-      <div class="actions"><button type="button" id="open-material-form" class="primary-action">Add material</button></div>
+      <div class="actions"><button type="button" id="open-material-form" class="primary-action">Add material</button>
+        <button type="button" id="extra-open">Record unquoted production</button></div>
+      <details class="import-panel"><summary>Unquoted production history</summary><div id="extra-history"></div></details>
       <details id="purchasing" class="import-panel">
         <summary>Purchase orders &amp; restocking <span id="po-count"></span></summary>
         <div class="panel-heading"><h2>Restock suggestions</h2><button type="button" id="po-new">New purchase order</button></div>
@@ -936,9 +938,38 @@
       <div class="actions"><button value="cancel" autofocus>Cancel</button><button id="apply-quote-review" class="primary-action" value="apply">Apply</button></div>
     </form>
   </dialog>
+  <dialog id="undo-run" aria-labelledby="undo-run-heading">
+    <h2 id="undo-run-heading">Undo production?</h2>
+    <div id="undo-run-preview"></div>
+    <p class="hint">The original run will remain in history. Customer documents and payments stay unchanged.</p>
+    <p id="undo-run-error" class="loss" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="undo-run-cancel">Cancel</button>
+      <button type="button" id="undo-run-save" class="primary-action">Confirm undo</button>
+    </div>
+  </dialog>
+  <dialog id="extra-dialog" aria-labelledby="extra-heading">
+    <form id="extra-form">
+      <h2 id="extra-heading">Record unquoted production</h2>
+      <p class="hint">Saving deducts stock immediately. Linked costs count toward job actuals. Customer prices and documents stay unchanged.</p>
+      <label>Order<select id="extra-job"></select></label>
+      <label>Reason<select id="extra-reason"></select></label>
+      <label>Recipe or material<select required id="extra-source"></select></label>
+      <label>Quantity made<input id="extra-count" type="number" required min="1" step="1" value="1"></label>
+      <label>Note (optional)<input id="extra-note" maxlength="200" placeholder="e.g. Thank-you keychains"></label>
+      <div id="extra-lines"></div>
+      <div id="extra-preview" aria-live="polite"></div>
+      <label id="extra-warning" hidden><input type="checkbox" id="extra-confirm"> Use reserved stock even though an order may run short</label>
+      <p role="alert" id="extra-error" class="loss"></p>
+      <div class="actions"><button class="primary-action" id="extra-save">Record production</button>
+        <button type="button" id="extra-cancel">Cancel</button></div>
+    </form>
+  </dialog>
   <dialog id="quote-usage-dialog" aria-labelledby="quote-usage-heading">
     <form id="quote-usage-form">
       <h2 id="quote-usage-heading">Record job actuals</h2>
+      <button type="button" id="extra-add">Add unquoted production</button>
+      <div id="extra-job-history"></div>
       <p id="job-actual-instructions" class="hint">Enter totals for the whole job. Change what you used or how long you worked. Costs use the original quote’s rates.</p>
       <div class="table-scroll"><table class="actuals-table"><thead><tr>
         <th scope="col">Cost item and unit</th><th scope="col">Quoted</th><th scope="col">Actual</th><th scope="col">Difference</th>
