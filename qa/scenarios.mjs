@@ -1171,3 +1171,140 @@ scenario('RECOVER','Restore a portable backup in a clean browser, check the quot
     assert.deepEqual((await state(other)).quotes,(await state(p)).quotes);
   }finally{await other.close()}
 });
+
+async function bankTab(p,name){await p.click('[data-bank="'+name+'"]')}
+async function account(p,label,type){
+  await bankTab(p,'accounts');
+  await fill(p,'bank-add',{label});
+  await p.selectOption('#bank-add [name=type]',type);
+  await button(p,'Add account');
+  await contains(p,'#bank-status','Account added');
+}
+async function statement(p,text,expected){
+  await p.setInputFiles('#bank-file',{name:'activity.csv',mimeType:'text/csv',buffer:Buffer.from(text)});
+  await contains(p,'#bank-preview',expected);
+}
+const checksCSV='Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #,\n';
+const cardCSV='Transaction Date,Post Date,Description,Category,Type,Amount,Memo\n';
+async function importLines(p,text,expected='new'){
+  await statement(p,text,expected);
+  await button(p,'Import for review');
+  await contains(p,'#bank-status','Activity imported');
+}
+scenario('BANK','Preview checking and card CSVs, preserve repeats and quarantine overlaps without posting expenses.',async p=>{
+  await nav(p,'bookkeeping');
+  await account(p,'Business','checking');
+  const row='DEBIT,12/02/2026,Shop,-12.00,ACH,100,,\n';
+  await importLines(p,checksCSV+row+row,'2 new');
+  await statement(p,checksCSV+row+row,'2 duplicates');
+  await button(p,'Discard preview');
+  await importLines(p,checksCSV+row,'1 possible');
+  await account(p,'Card','card');
+  await importLines(p,cardCSV+'12/01/2026,12/02/2026,Rivets,,Sale,-45.00,');
+  const data=await state(p);
+  assert.equal(data.bank.lines.length,4);
+  assert.equal(data.transactions.length,0);
+  assert.ok(data.bank.lines[2].possibleDuplicate);
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+},375);
+
+scenario('MATCH','Match a deposit to an existing job and pair card payments without double posting. Undo a match.',async p=>{
+  await nav(p,'quote');
+  await p.fill('#product','Tag');
+  await p.fill('#price','225');
+  await p.click('#finalize-quote');
+  await action(p,'#saved-quotes','Mark accepted');
+  await action(p,'#saved-quotes','Record payment');
+  await fill(p,'quote-payment-form',{amount:75,date:'2026-12-09',method:'Checking',reference:'ABC1'});
+  await p.locator('#quote-payment-form button').last().click();
+  await p.waitForSelector('#quote-payment-dialog',{state:'hidden'});
+  await nav(p,'bookkeeping');
+  await account(p,'Checking','checking');
+  await importLines(p,checksCSV+'X,12/09/2026,Deposit ABC1,75,,,\nX,12/08/2026,Card payment,-45,,,');
+  await account(p,'Card','card');
+  await importLines(p,cardCSV+'12/08/2026,12/08/2026,Payment Thank You,,Payment,45.00,');
+  await bankTab(p,'inbox');
+  await button(p,'Pair transfer');
+  await contains(p,'#bank-inbox-list','1 pending');
+  await button(p,'Match record');
+  await contains(p,'#bank-inbox-list','0 pending');
+  await p.locator('#bank-inbox-list summary').filter({hasText:'ABC1'}).click();
+  await button(p,'Undo match');
+  await contains(p,'#bank-inbox-list','1 pending');
+  assert.equal((await state(p)).quotes[0].payments.length,1);
+  await nav(p,'quotes');
+  await contains(p,'#saved-quotes','$150.00');
+});
+
+scenario('EXPENSE','Suggest a category, require an exact split and review a personal receipt without changing business cash.',async p=>{
+  await nav(p,'bookkeeping');
+  await account(p,'Checking','checking');
+  await importLines(p,checksCSV+'X,12/01/2026,Pirate Ship,-100,,,');
+  await bankTab(p,'rules');
+  await fill(p,'bank-rule',{vendor:'Pirate Ship',category:'Postage'});
+  await button(p,'Save rule');
+  await contains(p,'#bank-rule-list','Postage');
+  await bankTab(p,'inbox');
+  await p.click('#bank-inbox-list summary');
+  assert.equal(await p.inputValue('#bank-inbox-list input'),'Postage');
+  await p.fill('#bank-inbox-list textarea','Materials = 70\nEquipment = 29');
+  await button(p,'Post transaction');
+  await contains(p,'#bank-status','full amount');
+  await p.fill('#bank-inbox-list textarea','Materials = 70\nEquipment = 30');
+  await button(p,'Post transaction');
+  await contains(p,'#bank-inbox-list','0 pending');
+  await p.setInputFiles('#bank-receipt','assets/dacha-craft-logo.jpg');
+  await fill(p,'book-form',{date:'2026-12-05',paid:'2026-12-05',vendor:'Hand tools',cents:25,category:'Tools'});
+  await p.check('#book-form [name=personal]');
+  await button(p,'Confirm transaction');
+  await p.waitForSelector('#book-dialog',{state:'hidden'});
+  await bankTab(p,'register');
+  await contains(p,'#book-summary','-$100.00');
+  assert.match(await download(p,'#category-csv'),/Equipment/);
+  assert.equal((await state(p)).transactions[1].files.length,1);
+});
+
+scenario('CLOSE','Reconcile a card purchase, export evidence and restore the linked register and original attachment in another browser.',async p=>{
+  await nav(p,'bookkeeping');
+  await account(p,'Chase card','card');
+  await importLines(p,cardCSV+'12/01/2026,12/02/2026,Rivets,,Sale,-45.00,');
+  await p.click('#book-add');
+  await fill(p,'book-form',{date:'2026-12-01',paid:'2026-12-01',vendor:'Rivets',account:'Chase card',cents:45,category:'Materials'});
+  await p.setInputFiles('#book-form [name=files]','assets/dacha-craft-logo.jpg');
+  await button(p,'Confirm transaction');
+  await p.waitForSelector('#book-dialog',{state:'hidden'});
+  await bankTab(p,'inbox');
+  await button(p,'Approve unique suggestions');
+  await contains(p,'#bank-inbox-list','0 pending');
+  await bankTab(p,'close');
+  await fill(p,'bank-period',{from:'2026-12-01',to:'2026-12-31',opening:0,closing:50});
+  await contains(p,'#bank-comparison','$5.00');
+  assert.ok(await p.isDisabled('#bank-finish'));
+  await fill(p,'bank-period',{closing:45});
+  await p.click('#bank-finish');
+  await contains(p,'#bank-periods','Balanced');
+  assert.match(await download(p,'#bank-statement'),/Rivets/);
+  await bankTab(p,'register');
+  await p.selectOption('#book-filters [name=reconciliation]','linked');
+  await contains(p,'#book-rows','Rivets');
+  await bankTab(p,'overview');
+  const evidence=JSON.parse(await download(p,'#bank-package'));
+  assert.equal(evidence.entries.length,1);
+  assert.deepEqual(Buffer.from(Object.values(evidence.documents)[0],'base64'),readFileSync('assets/dacha-craft-logo.jpg'));
+  await nav(p,'quotes');
+  await p.click('#data-backup summary');
+  const buffer=Buffer.from(await download(p,'#export-backup'));
+  const target=await p.context().browser().newPage();
+  try{
+    target.setDefaultTimeout(8000);
+    await target.goto(p.url());
+    await target.click('#data-backup summary');
+    await target.setInputFiles('#recover-file',{name:'books.json',mimeType:'application/json',buffer});
+    await Promise.all([target.waitForEvent('load'),target.click('#apply-quote-review')]);
+    await nav(target,'bookkeeping');
+    await bankTab(target,'close');
+    await contains(target,'#bank-periods','Balanced');
+    await bankTab(target,'overview');
+    assert.deepEqual(JSON.parse(await download(target,'#bank-package')),evidence);
+  }finally{await target.close()}
+});

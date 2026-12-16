@@ -1,3 +1,5 @@
+import {validateBank,ledger,allocations,categoryAmounts} from "./banking.mjs";
+import {setupBank} from "./bank-ui.mjs";
 import {legacy,profile,locked,slug,formatter,contacts,published,identity,validateBusiness,checkMerge,defaults} from "./business.mjs";
 import {checkSteps,productionSteps,runningSteps,trackedMinutes,validateProduction,recordProduction,stepMillis,productionProgress} from "./production.mjs";
 import {productInput,validateCatalog,updateProductUsage,catalogEstimate} from "./catalog.mjs";
@@ -102,6 +104,7 @@ async function persist(next, message) {
       if (!(error instanceof WorkspaceConflict) || byId("workspace-conflict-dialog").open) throw error;
       const latest = store.read();
       if(profile(expected.data).currency!==profile(latest.data).currency) throw Error("The currency changed in another tab. Reload before saving.");
+      if(next.bank!==expected.data.bank && (latest.raw!==expected.raw)) throw Error("Bank review changed in another tab. Reload before saving bank activity.");
       const review = reviewWorkspaceChanges(expected.data, next, latest.data);
       if (!await confirmWorkspaceReapply(review)) throw error;
       for (const change of review.changes) {
@@ -172,7 +175,7 @@ function confirmWorkspaceReapply(review) {
     : retry ? "Both tabs edited the same information. Check the differences before confirming." :
       "You can save your edits together with the other tab’s changes.";
   byId("workspace-conflict-records").replaceChildren(...changes.map(change => {
-    const name = change.key === "business" ? "Business settings" : change.key === "capacity" ? "Weekly capacity" : workspaceRecordName(change.edited ?? change.saved ?? change.original, change.id);
+    const name = change.key==="bank"?"Bank activity":change.key === "business" ? "Business settings" : change.key === "capacity" ? "Weekly capacity" : workspaceRecordName(change.edited ?? change.saved ?? change.original, change.id);
     const row = element("li", name + (change.conflict ? " · changed in both versions" : " · ready to reapply"));
     if(change.remote?.length){
       const {original,saved,edited}=change;
@@ -267,7 +270,7 @@ function showView(id,fromHistory=false) {
   if(id==="today-view") renderToday();
   if(id==="dashboard-view") renderDashboard();
   if(id==="saved-view") renderSavedQuotes();
-  if (id === "books-view") renderBooks();
+  if (id === "books-view") {bankUI.show("register");renderBooks();}
   if (id === "plan-view" && !byId("calendar-panel").hidden) renderCalendar();
   if (id !== "customer-view") document.title = "Quote calculator | "+profile(workspace).displayName;
   const status = byId("workspace-status");
@@ -3739,6 +3742,7 @@ function validateBackup(source) {
 
 function validateWorkspaceRecords(data) {
   validateBusiness(profile(data));
+  validateBank(data);
   for(const order of data.quotes){
     if(order.business) validateBusiness(order.business,true);
     if(order.final&&identity(order,profile(data)).currency!==profile(data).currency) throw Error("Order currency mismatch.");
@@ -3752,7 +3756,7 @@ function validateWorkspaceRecords(data) {
     entryIds.add(entry.id);
   }
   for(const entry of data.transactions){
-    if(!["Expense","Supplier refund","Purchase"].includes(entry.kind)||entry.index!=null)
+    if(!["Expense","Supplier refund","Purchase","Income","Owner withdrawal","Owner contribution"].includes(entry.kind)||entry.index!=null)
       throw Error("Customer payments must be linked to a job.");
     checkEntry(entry);
   }
@@ -4354,6 +4358,13 @@ byId("import-backup").addEventListener("change", async event => {
     const replacements = [];
     const labels = { purchaseOrders:"Purchase orders",transactions:"Transactions", materials: "Materials", quotes: "Quotes and jobs", plans: "Monthly plans", products: "Recipes", customers: "Customers" };
     let additions = 0;
+    if(incoming.bank && !current.bank){
+      merge.next.bank=incoming.bank;
+      additions++;
+      counts.append(element("li","Include bank accounts, activity and links."));
+    }else if(incoming.bank && JSON.stringify(incoming.bank)!==JSON.stringify(current.bank)){
+      throw Error("Bank histories differ. Use full recovery in a separate workspace to preserve links.");
+    }
     for (const [key, label] of Object.entries(labels)) {
       const info = merge.counts[key];
       additions += info.additions;
@@ -4822,20 +4833,28 @@ function registerRows() {
     if(quoteWorkflowStage(job)==="completed" && !quotePayments(job).length && orderPaymentTotal(job)>0 && !job.unpaidConfirmed)
       rows.push({kind:"Check unpaid job",job:job.id,review:true,files:[],cents:0});
   }
-  return rows;
+  const links=new Map((workspace.bank?.lines??[]).filter(l=>l.link?.entry).map(l=>[l.link.entry,l]));
+  return rows.map(r=>links.has(r.id)?{...r,matched:true,bankLine:links.get(r.id)}:r);
 }
 
 function bookEntries() {
   const filters=Object.fromEntries(new FormData(byId("book-filters")));
   return registerRows().map(row=>{
     const job=workspace.quotes.find(j=>j.id===row.job);
-    return {...row,customer:job?.input.customer?.name||"",product:job?.input.product||"",event:row.paid||row.date||""};
+    const sourceAccount=workspace.bank?.accounts.find(a=>a.id===row.bankLine?.account)?.label;
+    return {...row,sourceAccount,customer:job?.input.customer?.name||"",product:job?.input.product||"",event:row.paid||row.date||""};
   }).filter(row=>contributesTo(row,filters.metric)&&(!filters.from||!row.event||row.event>=filters.from)&&(!filters.through||row.event<=filters.through)&&
-    ["category","vendor","customer","product"].every(k=>(row[k]||"").toLowerCase().includes(filters[k].trim().toLowerCase())) &&
+    (!filters.month||row.event.startsWith(filters.month))&&
+    (!filters.reconciliation||filters.reconciliation===(row.personal?"personal":row.bankLine?"linked":row.matched?"manual":"pending"))&&
+    (row.sourceAccount||row.account||"").toLowerCase().includes(filters.account.trim().toLowerCase())&&
+    [row.category,...(row.splits??[]).map(s=>s.category)].some(v=>(v||"").toLowerCase().includes(filters.category.trim().toLowerCase()))&&
+    ["vendor","customer","product"].every(k=>(row[k]||"").toLowerCase().includes(filters[k].trim().toLowerCase())) &&
     (filters.view!=="Needs review"||needsReview(row))).sort((a,b)=>b.event.localeCompare(a.event));
 }
 
 function renderBooks() {
+  bankUI.render();
+  byId("book-account-options").replaceChildren(...(workspace.bank?.accounts??[]).map(a=>new Option(a.label,a.label)));
   const rows=bookEntries();
   const month=byId("book-filters").elements.view.value==="Month-end review";
   byId("statement").hidden=!month;
@@ -4843,8 +4862,8 @@ function renderBooks() {
   const total=sum(cash);
   const metric=byId("book-filters").elements.metric.value;
   const metrics=metric?{[({revenue:"Revenue after refunds",expenses:"Expenses after supplier refunds",net:"Net cash"})[metric]]:sum(r=>cashBreakdown(r)[metric])}:{
-    "Sales before tax":sum(r=>cash(r)&&r.kind==="Payment"?r.cents-(r.tax||0):0),
-    "Sales tax":sum(r=>cash(r)&&r.kind==="Payment"?r.tax||0:0),
+    "Sales before tax":sum(r=>cash(r)&&["Payment","Income"].includes(r.kind)?r.cents-(r.tax||0):0),
+    "Sales tax":sum(r=>cash(r)&&["Payment","Income"].includes(r.kind)?r.tax||0:0),
     "Customer refunds":sum(r=>r.kind==="Customer refund"&&!r.review?r.cents:0),
     "Processing fees":sum(r=>r.paid&&!r.review?r.fee||0:0),
     "Net deposits":sum(r=>r.index!=null?cash(r):0),"Net cash":total
@@ -4869,6 +4888,7 @@ function renderBooks() {
     else buttons.push(action("Record payment",()=>requestQuotePayment(job)));
     if(row.id && review && !row.date) buttons.push(element("span","Missing date","loss"));
     if(!row.id) buttons.push(reviewUnpaid(job));
+    if(row.bankLine)buttons.push(action("Bank evidence",()=>bankUI.evidence(row.bankLine.id)));
     if(job) buttons.push(jobLink(job,"Open job"));
     if(row.kind==="Payment") buttons.push(action("Receipt",()=>openReceipt(job,row.index,"books-view")));
     for(const f of row.files) buttons.push(action(f.name,async()=>download(f.name,"application/octet-stream",await documentBytes(f.id))));
@@ -4877,7 +4897,7 @@ function renderBooks() {
     for(const q of workspace.quotes.filter(q=>q.actualJob&&q.input.recipe.some(line=>stock.some(m=>m.id===line.material?.id))))
       buttons.push(action("Actuals · "+q.input.product,()=>openQuoteUsage(q)));
     list.append(record([row.kind, row.id?formatMoney(row.cents):formatMoney(orderPaymentTotal(job))+" due",row.vendor,row.order,row.customer,row.product].filter(Boolean).join(" · "),
-      [metric&&"Included "+formatMoney(cashBreakdown(row)[metric]),row.event,row.category,row.account,review?"Needs review":!row.paid?"Unpaid":row.matched?"Matched":"Unmatched",
+      [metric&&"Included "+formatMoney(cashBreakdown(row)[metric]),row.event,row.category,row.splits?.map(s=>s.category+" "+formatMoney(s.cents)).join(" / "),row.personal?"Paid personally":row.sourceAccount||row.account,row.bankLine&&("Statement "+row.bankLine.posted+" · "+row.bankLine.description),review?"Needs review":!row.paid?"Unpaid":row.matched?"Matched":"Unmatched",
         reason,review&&evidence,row.pendingEvidence?"Previous confirmation still applies":"",month&&!row.files.length?"Missing evidence":"",row.fee?"Fee "+formatMoney(row.fee):""].filter(Boolean).join(" · "),buttons));
   }
   if(!rows.length) list.append(element("p","No entries in this view."));
@@ -4885,6 +4905,7 @@ function renderBooks() {
 
 function editBook(row={}) {
   const initial=workspace;
+  if(row.id)row={...row,...registerRows().find(record=>record.id===row.id)};
   const form=byId("book-form"), fields=form.elements, dialog=byId("book-dialog");
   form.reset();
   const event=row.index!=null;
@@ -4913,13 +4934,20 @@ function editBook(row={}) {
     f.disabled=(event&&!["tax","fee","category"].includes(key)) || (!!row.id&&key==="kind") ||
       (["vendor","order"].includes(key)&&!!row.reports);
   }
+  fields.personal.checked=!!row.personal;
+  fields.splits.value=(row.splits??[]).map(s=>s.category+" = "+(s.cents/100).toFixed(2)).join("\n");
   fields.matched.checked=!!row.matched;
+  fields.matched.disabled=!!row.bankLine;
   const supplier=!!row.reports;
   byId("book-unpaid").hidden=!supplier;
   const syncPayment=()=>{
+    const personal=!event&&["Expense","Purchase"].includes(fields.kind.value);
+    byId("book-personal").hidden=!personal;
+    byId("book-split").hidden=event||fields.kind.value.startsWith("Owner ")||fields.kind.value==="Customer refund";
     fields.paid.disabled=event||(supplier&&fields.unpaid.checked);
     fields.paid.required=supplier&&!fields.unpaid.checked;
-    fields.matched.disabled=supplier&&fields.unpaid.checked;
+    fields.personal.disabled=!!row.bankLine;
+    fields.matched.disabled=!!row.bankLine||personal&&fields.personal.checked||supplier&&fields.unpaid.checked;
     form.querySelector("button.primary").textContent=!supplier?"Confirm transaction":
       fields.unpaid.checked?"Save unpaid invoice":"Confirm payment details";
     for(const key of ["date","paid","cents","tax"]){
@@ -4947,7 +4975,7 @@ function editBook(row={}) {
       if(initial!==workspace) throw Error("Data changed. Reopen this transaction.");
       const value=k=>fields.namedItem(k).value.trim();
       const amount=k=>value(k)?hundredths(fields.namedItem(k)):0;
-      const book={category:value("category"),tax:amount("tax"),fee:amount("fee"),matched:fields.matched.checked,files,review:false};
+      const book={category:value("category"),tax:amount("tax"),fee:amount("fee"),matched:row.bankLine?!!ledger(workspace).find(t=>t.id===row.id)?.matched:fields.matched.checked,files,review:false};
       if(!book.category) throw Error("Enter a category.");
       const kind=value("kind"),job=jobs.find(q=>q.id===value("job"));
       const next={...workspace};
@@ -4966,7 +4994,12 @@ function editBook(row={}) {
       } else {
         const entry={...row,...book,kind,job:value("job"),date:value("date"),paid:value("paid"),vendor:value("vendor"),order:value("order"),
           cents:amount("cents"),account:value("account"),issue:""};
-        for(const key of ["customer","product","event"]) delete entry[key];
+        for(const key of ["customer","product","event","bankLine","sourceAccount"]) delete entry[key];
+        entry.personal=!byId("book-personal").hidden&&fields.personal.checked;
+        entry.owner=kind.startsWith("Owner ");
+        if(entry.personal)entry.matched=false;
+        entry.splits=byId("book-split").hidden?[]:allocations(value("splits"),entry.cents);
+        if(entry.splits.length)entry.category="Split";
         entry.id=row.id||(kind==="Purchase"&&orderId(entry))||crypto.randomUUID();
         if(workspace.transactions.some(t=>t.id!==row.id && (t.id===entry.id || (kind==="Purchase" && t.kind===kind && orderId(entry) && orderId(entry)===orderId(t))))) throw Error("This order already exists. Review the existing purchase.");
         if(supplier&&fields.unpaid.checked) entry.paid="";
@@ -5002,10 +5035,10 @@ byId("statement-net").oninput=renderBooks;
 function exportBooks(categories){
   const rows=bookEntries().filter(r=>r.id);
   const totals=new Map();
-  for(const r of rows) totals.set(r.category,(totals.get(r.category)||0)+cash(r));
-  const data=categories?[["Category","Net cash USD"],...Array.from(totals,([k,v])=>[k,v/100])]:
-    [["ID","Transaction date","Paid","Type","Category","Vendor","Order","Customer","Job","Job ID","Account","Total USD","Tax","Fee","Net cash","Status","Matched","Documents"],
-      ...rows.map(r=>[r.id,r.date,r.paid,r.kind,r.category,r.vendor,r.order,r.customer,r.product,r.job,r.account,r.cents/100,(r.tax||0)/100,(r.fee||0)/100,cash(r)/100,needsReview(r)?"Review":"Confirmed",!!r.matched,r.files.map(f=>f.name).join(" | ")])];
+  for(const r of rows)for(const [category,value] of categoryAmounts(r)) totals.set(category,(totals.get(category)||0)+value);
+  const data=categories?[["Category","Signed total including personally paid USD"],...Array.from(totals,([k,v])=>[k,v/100])]:
+    [["ID","Transaction date","Paid","Type","Category","Vendor","Order","Customer","Job","Job ID","Account","Total USD","Tax","Fee","Net cash","Status","Matched","Documents","Statement ID","Personal","Category splits"],
+      ...rows.map(r=>[r.id,r.date,r.paid,r.kind,r.category,r.vendor,r.order,r.customer,r.product,r.job,r.sourceAccount||r.account,r.cents/100,(r.tax||0)/100,(r.fee||0)/100,cash(r)/100,needsReview(r)?"Review":"Confirmed",!!r.matched,r.files.map(f=>f.name).join(" | "),r.bankLine?.id,!!r.personal,r.splits?.map(s=>s.category+"="+s.cents/100).join(" | ")])];
   download(categories?"category-totals.csv":"register.csv","text/csv",csv(data));
 }
 byId("book-csv").onclick=()=>exportBooks(false);
@@ -5064,6 +5097,7 @@ function jobPaymentsDue(item,today){
 }
 
 function dashboardRegister(metric,today){
+  bankUI.show("register");
   const fields=byId("book-filters").elements;
   for(const name of ["category","customer","vendor","product"]) fields.namedItem(name).value="";
   fields.view.value=metric?"Register":"Needs review";
@@ -6312,6 +6346,10 @@ function leaveSettings(){
   return true;
 }
 
+const bankUI=setupBank({get:()=>workspace,save:persist,el:element,format:n=>formatMoney(n),rows:registerRows,
+  filtered:bookEntries,bundle,cash,currency:()=>profile(workspace).currency,
+  outstanding:()=>workspace.quotes.reduce((n,q)=>n+jobPaymentsDue(q,quoteDate()).balance,0),
+  openEntry:editBook,download,csv,openJob:id=>navigatePath('/quotes/'+encodeURIComponent(id)),refresh:renderBooks});
 renderWorkspace();
 updatePlan();
 revealPath();

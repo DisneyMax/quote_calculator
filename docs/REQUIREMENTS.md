@@ -65,3 +65,12 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 | RESTORE | Rebrand after a paid order. Cancel a historical restore, then confirm it from a second tab. | Cancellation keeps the current business. Recovery restores historical order data, payment and logo. |
 | RECOVER | Open a fresh browser context and recover from a portable JSON file. | After reload the restored quote matches the original tab. |
 | FOLDER | Connect a disposable browser directory, verify a daily backup and disconnect. | The browser writes a readable copy. Disconnect leaves the file intact. The test substitutes a private directory for the OS picker. |
+
+## Bookkeeping automation
+
+| Case | How to use it | Required outcome |
+| --- | --- | --- |
+| BANK | Add checking and card nicknames. Preview CSVs, reimport and overlap. | Preserve legitimate repeats, skip identical files and hold ambiguous rows without posting. |
+| MATCH | Link the two sides of a transfer and the deposit on a $225 job. Undo the deposit match. | A single $75 payment remains. The balance is $150 and the unlinked line returns to review. |
+| EXPENSE | Save a rule, split a debit and add a personally paid receipt. | Reject incorrect totals and retain personal evidence without affecting business cash. |
+| CLOSE | Link a card expense, compare a wrong and correct balance, export and restore. | A $5 gap blocks closing. A balanced statement and exact attachment bytes survive restore. |

@@ -76,7 +76,7 @@ export function reviewWorkspaceChanges(base, proposed, latest) {
     }
     next[key] = [...current.values()];
   }
-  for (const key of ["shopRates", "capacity","business"]) {
+  for (const key of ["shopRates", "capacity","business","bank"]) {
     if (same(base[key], proposed[key])) continue;
     const conflict = !same(base[key], latest[key]);
     changes.push({ key, edited: proposed[key], saved: latest[key], conflict });

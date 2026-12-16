@@ -528,3 +528,12 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 .header-inner strong {min-width:0;overflow-wrap:anywhere}
 .header-logo {max-height:48px;object-fit:contain}
 .brand-name {display:block;text-align:center;font-size:.86rem}
+
+#bank-tabs {margin:18px 0}
+#bank-tabs [aria-pressed=true] {background:#303b2a;color:white}
+#books-view :is(input,select,label) {min-width:0;max-width:100%}
+#books-view :is(h2,h3) {margin-block:18px 10px}
+#bank-status:not(:empty) {border-left:3px solid #79634b;padding:10px;margin-block:10px}
+.bank-scroll {max-height:18rem;overflow:auto;margin:14px 0}
+.bank-scroll p,#bank-history p,.bank-card {border-top:1px solid var(--border);padding:12px 0;overflow-wrap:anywhere}
+.bank-card .actions,#books-view form {margin-block:10px}
