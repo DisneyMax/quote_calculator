@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createWorkspaceStore, emptyWorkspace, previewWorkspaceMerge, reviewWorkspaceChanges, validateWorkspace, workspaceKey } from "./workspace-store.mjs";
+import { WorkspaceConflict, expiredPoints, writeFolderBackup, recoveryDigest, createWorkspaceStore, emptyWorkspace, previewWorkspaceMerge, reviewWorkspaceChanges, validateWorkspace, workspaceKey } from "./workspace-store.mjs";
 import { convertMaterialUnit, convertStockQuantity } from "./inventory.mjs";
 
 function fixture(initial = null) {
@@ -115,4 +115,50 @@ test("square-foot conversion preserves purchase cost, ranges, and movement histo
   assert.equal(convertStockQuantity("144", "sq in", "sq ft", 9), "1");
   assert.equal(convertStockQuantity("2", "meteres", "meters"), "2");
   assert.throws(() => convertMaterialUnit(material, "pieces"), /Create a separate material/);
+});
+
+test("recovery keeps recent saves and the latest point for each of seven days",()=>{
+ const points=Array.from({length:22},(_,i)=>({id:i+1,day:i<10?"day-"+i:"today"}));
+ assert.deepEqual(expiredPoints(points).sort((a,b)=>a-b),[1,2,3,4]);
+ assert.deepEqual(expiredPoints(points.slice(-12)),[]);
+});
+
+test("recovery protects unreadable bytes and refuses stale or invalid replacements",async()=>{
+ const db=fixture("corrupt");
+ const restored=emptyWorkspace();
+ restored.revision=4;
+ let protectedBytes;
+ await assert.rejects(db.recover("corrupt",{...restored,quotes:null},async()=>{}));
+ await assert.rejects(db.recover("corrupt",restored,async()=>{throw Error("Unable to protect")}));
+ assert.equal(db.bytes(),"corrupt");
+ const snapshot=await db.recover("corrupt",restored,async()=>{protectedBytes=db.bytes()});
+ assert.equal(protectedBytes,"corrupt");
+ assert.equal(snapshot.data.revision,5);
+ await assert.rejects(db.recover("corrupt",restored,async()=>{}),WorkspaceConflict);
+ assert.equal(db.bytes(),snapshot.raw);
+});
+
+test("failed restore writes preserve the current data and successful recovery advances the revision",async()=>{
+ const db=fixture(JSON.stringify({...emptyWorkspace(),revision:12}));
+ const before=db.bytes();
+ db.failWrites(Error("quota"));
+ await assert.rejects(db.recover(before,emptyWorkspace(),async()=>{}));
+ assert.equal(db.bytes(),before);
+ db.failWrites(null);
+ assert.equal((await db.recover(before,emptyWorkspace(),async()=>{})).data.revision,13);
+});
+
+test("folder backup checks permissions and verifies a daily file after writing",async()=>{
+ let text,name,allowed=false;
+ const folder={queryPermission:async()=>allowed?"granted":"prompt",getFileHandle:async file=>{
+   name=file;
+   return {createWritable:async()=>({write:async v=>{text=v},close:async()=>{}}),getFile:async()=>({text:async()=>text})};
+ }};
+ await assert.rejects(writeFolderBackup(folder,"2026-12-15","copy"));
+ assert.equal(text,undefined);
+ allowed=true;
+ await writeFolderBackup(folder,"2026-12-15","copy");
+ assert.equal(name,"Dacha-Craft-2026-12-15.json");
+ assert.equal(text,"copy");
+ assert.notEqual(await recoveryDigest(text),await recoveryDigest("damaged"));
 });

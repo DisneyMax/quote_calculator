@@ -70,7 +70,7 @@ export function imagePagesToPdf(pages, width, height) {
   return pdf;
 }
 
-export function renderReceiptPdf({ title, type, logo, photo, sections }, createCanvas = () => document.createElement("canvas")) {
+export function renderReceiptPdf({ title, type, logo, photo, business, sections }, createCanvas = () => document.createElement("canvas")) {
   const width = 612;
   const height = 792;
   const margin = 42;
@@ -87,8 +87,8 @@ export function renderReceiptPdf({ title, type, logo, photo, sections }, createC
   const finish = () => {
     line(margin, width - margin, 737);
     ctx.font = "10px sans-serif";
-    ctx.fillStyle = "#702d23";
-    ctx.fillText("Dacha Craft LLC   |   Instagram: @dacha.craft", margin, 755);
+    ctx.fillStyle = business?.accent??"#702d23";
+    ctx.fillText(business ? [business.legalName||business.displayName,business.footer].filter(Boolean).join(" | ") : "Dacha Craft LLC   |   Instagram: @dacha.craft", margin, 755,textWidth);
     pages.push(Uint8Array.from(atob(canvas.toDataURL("image/jpeg", 0.9).split(",")[1]), char => char.charCodeAt(0)));
   };
   const start = () => {
@@ -99,10 +99,13 @@ export function renderReceiptPdf({ title, type, logo, photo, sections }, createC
     ctx.scale(2, 2);
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, width, height);
-    if (logo) ctx.drawImage(logo, margin, 38, 62, 53);
-    ctx.fillStyle = "#702d23";
+    if (logo) {
+      const scale=Math.min(62/(logo.naturalWidth||62),53/(logo.naturalHeight||53));
+      ctx.drawImage(logo,margin,38,(logo.naturalWidth||62)*scale,(logo.naturalHeight||53)*scale);
+    }
+    ctx.fillStyle = business?.accent??"#702d23";
     ctx.font = "bold 13px sans-serif";
-    ctx.fillText(type, margin + 78, 58);
+    ctx.fillText(business?business.displayName+" · "+type:type, margin + 78, 58,textWidth-78);
     ctx.font = "bold 23px Georgia, serif";
     ctx.fillText(title, margin + 78, 85, textWidth - 78);
     line(margin, width - margin, 105);
@@ -132,7 +135,7 @@ export function renderReceiptPdf({ title, type, logo, photo, sections }, createC
     if (!rows.length) continue;
     if (y > 675) { finish(); start(); }
     ctx.font = "bold 14px Georgia, serif";
-    ctx.fillStyle = "#702d23";
+    ctx.fillStyle = business?.accent??"#702d23";
     ctx.fillText(heading, margin, y);
     y += 19;
     for (const [label, value] of rows) {

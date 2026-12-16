@@ -1,3 +1,4 @@
+import {locked, profile} from "./business.mjs";
 export const workspaceKey = "dacha-craft-workspace-v1";
 export const workspaceVersion = 2;
 export const workspaceCollections = ["materials", "quotes", "plans", "products", "customers", "transactions", "purchaseOrders"];
@@ -75,7 +76,7 @@ export function reviewWorkspaceChanges(base, proposed, latest) {
     }
     next[key] = [...current.values()];
   }
-  for (const key of ["shopRates", "capacity"]) {
+  for (const key of ["shopRates", "capacity","business"]) {
     if (same(base[key], proposed[key])) continue;
     const conflict = !same(base[key], latest[key]);
     changes.push({ key, edited: proposed[key], saved: latest[key], conflict });
@@ -110,10 +111,38 @@ export function previewWorkspaceMerge(current, incoming) {
   return { next, counts, rates };
 }
 
+// Share repeated thumbnails in local storage. Portable backups stay self-contained.
+function serializeWorkspace(data){
+  const logos=[];
+  function compact(record){
+    const logo=record.business?.logo;
+    if(!logo?.startsWith("data:")) return record;
+    const index=logos.indexOf(logo);
+    if(index<0){logos.push(logo);return record}
+    return {...record,business:{...record.business,logo:{thumbnail:index}}};
+  }
+  compact(data);
+  return JSON.stringify({...data,quotes:data.quotes.map(compact)});
+}
+
+function unpackWorkspace(raw){
+  const data=JSON.parse(raw);
+  const logos=[];
+  for(const record of [data,...(data.quotes??[])]){
+    const logo=record.business?.logo;
+    if(typeof logo==="string"&&logo.startsWith("data:")) logos.push(logo);
+    else if(Number.isInteger(logo?.thumbnail)){
+      if(!logos[logo.thumbnail]) throw Error("Missing logo in workspace.");
+      record.business.logo=logos[logo.thumbnail];
+    }
+  }
+  return data;
+}
+
 export function createWorkspaceStore({ storage, locks, validate }) {
   function read() {
     const raw = storage.getItem(workspaceKey);
-    return { raw, data: raw === null ? emptyWorkspace() : validate(JSON.parse(raw)) };
+    return { raw, data: raw === null ? emptyWorkspace() : validate(unpackWorkspace(raw)) };
   }
 
   async function save(expected, next) {
@@ -123,8 +152,9 @@ export function createWorkspaceStore({ storage, locks, validate }) {
       if (current.data.revision !== expected.data.revision || current.raw !== expected.raw) {
         throw new WorkspaceConflict();
       }
-      const data = validate({ ...next, version: workspaceVersion, revision: current.data.revision + 1 });
-      const raw = JSON.stringify(data);
+      if(locked(current.data)&&profile(current.data).currency!==profile(next).currency) throw Error("Currency is locked.");
+      const data = validate({ ...next, ...((locked(current.data)||locked(next))?{currencyLocked:true}:{}), version: workspaceVersion, revision: current.data.revision + 1 });
+      const raw = serializeWorkspace(data);
       try {
         storage.setItem(workspaceKey, raw);
       } catch (error) {
@@ -137,5 +167,98 @@ export function createWorkspaceStore({ storage, locks, validate }) {
     });
   }
 
-  return { read, save };
+  async function recover(expectedRaw,incoming,protect){
+    if(!locks?.request) throw Error("Recovery needs cross-tab locking.");
+    return locks.request(workspaceKey,{mode:"exclusive"},async()=>{
+      if(storage.getItem(workspaceKey)!==expectedRaw) throw new WorkspaceConflict();
+      let revision=incoming.revision;
+      try{revision=Math.max(revision,read().data.revision)}catch{ /* Keep damaged bytes for recovery. */ }
+      const data=validate({...incoming,version:workspaceVersion,revision:revision+1});
+      await protect();
+      if(storage.getItem(workspaceKey)!==expectedRaw) throw new WorkspaceConflict();
+      const raw=serializeWorkspace(data);
+      storage.setItem(workspaceKey,raw);
+      return {raw,data};
+    });
+  }
+  return { read, save, recover };
+}
+
+// Recovery points are independent of the active localStorage record and document store.
+export async function recoveryDigest(text){
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
+}
+
+export function expiredPoints(entries){
+  const days=new Set();
+  const expired=[];
+  entries.slice().sort((a,b)=>b.id-a.id).forEach((point,i)=>{
+    if(days.size<7 && !days.has(point.day)){days.add(point.day);return}
+    if(i>=12) expired.push(point.id);
+  });
+  return expired;
+}
+
+async function recoveryDB(){
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open("dacha-craft-recovery",1);
+    request.onupgradeneeded=()=>{
+      const db=request.result;
+      db.createObjectStore("points",{keyPath:"id",autoIncrement:true});
+      db.createObjectStore("payload");
+      db.createObjectStore("settings");
+    };
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>resolve(request.result);
+  });
+}
+
+async function recoveryTransaction(write,execute){
+  const db=await recoveryDB();
+  try{
+    return await new Promise((resolve,reject)=>{
+      const tx=db.transaction(["points","payload","settings"],write?"readwrite":"readonly");
+      const result=execute(tx.objectStore("points"),tx.objectStore("payload"),tx.objectStore("settings"));
+      tx.oncomplete=()=>resolve(result?.result);
+      tx.onabort=()=>reject(tx.error??Error("Backup storage unavailable."));
+    });
+  }finally{db.close()}
+}
+export const recoveryPoints=()=>recoveryTransaction(false,points=>points.getAll());
+export const recoverySetting=key=>recoveryTransaction(false,(p,b,settings)=>settings.get(key));
+export const saveRecoverySetting=(key,value)=>recoveryTransaction(true,(p,b,settings)=>settings.put(value,key));
+
+export async function saveRecoveryPoint(text,metadata){
+  const digest=await recoveryDigest(text);
+  await recoveryTransaction(true,(points,data)=>{
+    const all=points.getAll();
+    all.onsuccess=()=>{
+      const previous=all.result;
+      if(previous.at(-1)?.digest===digest && previous.at(-1).day===metadata.day) return;
+      const add=points.add({...metadata,digest});
+      add.onsuccess=()=>{
+        data.put(text,add.result);
+        for(const id of expiredPoints([...previous,{...metadata,id:add.result}])){
+          points.delete(id);
+          data.delete(id);
+        }
+      };
+    };
+  });
+}
+
+export async function readRecoveryPoint(point){
+  const text=await recoveryTransaction(false,(points,data)=>data.get(point.id));
+  if(!text || await recoveryDigest(text)!==point.digest) throw Error("Recovery point missing or damaged. Choose another copy.");
+  return text;
+}
+
+export async function writeFolderBackup(folder,day,text,prefix="Dacha-Craft"){
+  if(await folder.queryPermission({mode:"readwrite"})!=="granted") throw Error("Reconnect your backup folder to allow writing.");
+  const file=await folder.getFileHandle(prefix+"-"+day+".json",{create:true});
+  const writer=await file.createWritable();
+  try{await writer.write(text);await writer.close()}
+  catch(error){await writer.abort().catch(()=>{});throw error}
+  if(await (await file.getFile()).text()!==text) throw Error("Could not verify the backup file.");
 }

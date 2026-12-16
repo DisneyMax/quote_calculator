@@ -144,6 +144,7 @@ export function dailyQueue(today, jobs, reviews) {
     if (payment.overdue > 0 && payment.deadline && payment.deadline < today) {
       tasks.push({item, kind:"payment", date:payment.deadline, amount:payment.overdue, deposit:payment.deposit});
     }
+    if(stage==="accepted" && item.production?.startedAt!=null) tasks.push({item,kind:"production"});
     if (!item.schedule) continue;
     const work = dueWork(stage, item.schedule, planSchedule(item.schedule), through);
     if (work.start) tasks.push({item, kind:"start", date:work.start});
@@ -151,7 +152,7 @@ export function dailyQueue(today, jobs, reviews) {
       tasks.push({item, kind:"ship", date:shipment.due, shipment});
     }
   }
-  tasks.sort((a,b)=>a.date.localeCompare(b.date));
+  tasks.sort((a,b)=>(a.date??"").localeCompare(b.date??""));
   const byId = new Map(jobs.map(({item})=>[item.id,item]));
   return tasks.concat(reviews.map(row=>({kind:"review", row, item:byId.get(row.job)})));
 }

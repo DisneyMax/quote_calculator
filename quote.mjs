@@ -68,7 +68,7 @@ export function calculateCutArea({ length, width, pieces, dimensionUnit }, mater
   return area.toFixed(9).replace(/0+$/, "").replace(/\.$/, "");
 }
 
-export function calculateQuote({ quantity, batch, recipe, priceCents, setupCents = 0,
+export function calculateQuote({ items, quantity, batch, recipe, priceCents, setupCents = 0,
   discountCents = 0, shippingCents = 0, shippingChargeCents = 0, feeBasisPoints = 0, fixedFeeCents = 0 }) {
   const sellable = integer(quantity, "Quote quantity", 1);
   const expected = integer(batch.sellable, "Sellable units per run", 1);
@@ -107,7 +107,7 @@ export function calculateQuote({ quantity, batch, recipe, priceCents, setupCents
   });
 
   const production = lines.reduce((total, line) => total + BigInt(line.amountCents), 0n);
-  const itemSubtotal = price * sellable;
+  const itemSubtotal = items ? items.reduce((sum,item)=>sum+integer(item.priceCents,"Item price")*integer(item.quantity,"Item quantity",1),0n) : price * sellable;
   const revenue = itemSubtotal + setup + shippingCharge - discount;
   if (revenue < 0n) throw new RangeError("Discount exceeds the customer subtotal");
   const fee = round(revenue * feeRate, 10000n) + fixedFee;
@@ -132,6 +132,7 @@ export function calculateQuote({ quantity, batch, recipe, priceCents, setupCents
 
 // Solve against the configured order-level fee and check the booked result.
 export function solvePrice(quote, targetBasisPoints) {
+  if(quote.items) throw new RangeError("Set individual prices below. The target margin applies to the whole order.");
   const target = integer(targetBasisPoints, "Target margin");
   const fee = integer(quote.feeBasisPoints, "Fee basis points");
   const denominator = 10000n - target - fee;
@@ -271,9 +272,20 @@ export function summarizeJobs(rows) {
     machineDelta:sum("machineDelta"),outstanding:sum("outstanding")};
 }
 
+export function productResults(row){
+  if(!row.job.input.items) return [row];
+  return itemResults(row.job.input,row.actual,row.profit,row.revenue).map(part=>{
+    const owner=row.actual.lines.filter(line=>line.orderItemId===part.item.id && line.category==="ownerLabor");
+    const ownerMinutes=owner.reduce((sum,line)=>sum+line.minutes,0);
+    const ownerCost=owner.reduce((sum,line)=>sum+line.amountCents,0);
+    return {...row,job:{...row.job,input:part.item},profit:part.profit,revenue:part.revenue,ownerMinutes,
+      ownerEarnings:ownerMinutes?part.profit+ownerCost:0};
+  });
+}
+
 export function rankProducts(rows) {
   const products=new Map();
-  for(const row of rows) {
+  for(const row of rows.flatMap(productResults)) {
     const name=row.job.input.product.trim()||"Untitled product";
     if(!products.has(name)) products.set(name,[]);
     products.get(name).push(row);
@@ -285,10 +297,90 @@ export function rankProducts(rows) {
 // Retain the original selling terms for a repeat order. Strip customer-specific data.
 export function repeatPrice(job,target=job.input.targetBasisPoints) {
   const {input,actualJob}=job;
+  if(input.items) throw new RangeError("Duplicate this order to adjust individual prices.");
   const {recipe}=applyActualsToRecipe(input,input,actualJob.amounts);
   const {customer,shippingDestinations,depositTerms,additionalShippingCents,...terms}=input;
   const repeat={...terms,recipe,shippingCents:actualJob.shippingCents??input.shippingCents??0,targetBasisPoints:target};
   if(!calculateQuote(repeat).productionCents) throw new RangeError("Add production costs before pricing a repeat order.");
   const priceCents=solvePrice(repeat,target);
   return {...repeat,priceCents};
+}
+
+// Each item retains its own batch rules and rate snapshots. The combined recipe
+// uses whole-order quantities so reservations, actuals and forecasts share one ledger.
+export function orderItem(input,id){
+  const {product,quantity,priceCents,recipe,batch,useBatches,recipeId,variantId}=input;
+  return {id,product,quantity,priceCents,recipe,batch,useBatches,recipeId,variantId,
+    description:input.customer?.description??"",photo:input.customer?.photo};
+}
+
+export function combineItems(base,extras){
+  if(!extras.length) return base;
+  const {recipeId,variantId,...order}=base;
+  const items=[orderItem(base,"first"),...extras];
+  const recipe=[];
+  const ids=new Set();
+  let quantity=0;
+  for(const item of items){
+    if(typeof item.id!=="string"||!item.id||ids.has(item.id)||!item.product?.trim()) throw new RangeError("Give each order item a name and unique ID.");
+    ids.add(item.id);
+    if(item.items || !Array.isArray(item.recipe) || typeof item.description!=="string") throw new RangeError("Check order item details.");
+    quantity+=item.quantity;
+    const result=calculateQuote(item);
+    for(const [i,line] of result.lines.entries()){
+      const {cutArea,...row}=item.recipe[i];
+      recipe.push({...row,id:JSON.stringify([item.id,line.id]),orderItemId:item.id,
+        label:item.product+" · "+(line.label||line.category),scope:"order",usage:line.totalUsage});
+    }
+  }
+  const customer={...base.customer};
+  delete customer.photo;
+  delete customer.description;
+  return {...order,customer,items,recipe,quantity,priceCents:0,product:items.map(i=>i.product).join(" + "),
+    useBatches:false,batch:{started:1,sellable:1}};
+}
+
+export function firstItem(order){
+  if(!order.items) return order;
+  const {items,...terms}=order;
+  const {id,description,photo,...first}=items[0];
+  return {...terms,...first,customer:{...terms.customer,description,photo}};
+}
+
+export function validateOrder(order){
+  if(!order.items) return;
+  if(!Array.isArray(order.items)||order.items.length<2||order.items.some(i=>i.items)) throw Error("Invalid order items.");
+  const rebuilt=combineItems(firstItem(order),order.items.slice(1));
+  if(order.product!==rebuilt.product || order.quantity!==rebuilt.quantity ||
+    JSON.stringify(order.recipe)!==JSON.stringify(rebuilt.recipe)) throw Error("Order items and production recipe do not match.");
+  if(order.shippingDestinations){
+    const totals=order.items.map(()=>0);
+    for(const dest of order.shippingDestinations){
+      if(!Array.isArray(dest.allocations)||dest.allocations.length!==totals.length ||
+        dest.allocations.some(n=>!Number.isSafeInteger(n)||n<0)||
+        dest.allocations.reduce((a,b)=>a+b,0)!==dest.quantity) throw new RangeError("Check the item counts at each destination.");
+      dest.allocations.forEach((n,i)=>totals[i]+=n);
+    }
+    order.items.forEach((item,i)=>{
+      if(totals[i]!==item.quantity) throw new RangeError(item.product+" · assigned "+totals[i]+" of "+item.quantity+" items to destinations.");
+    });
+  }
+}
+
+export function itemResults(input,quote=calculateQuote(input),profit=quote.profitCents,revenue=quote.customerTotalCents){
+  let weight=0,allocated=0,booked=0;
+  const shared=profit+quote.productionCents-quote.itemSubtotalCents;
+  const denominator=quote.itemSubtotalCents||input.quantity;
+  return input.items.map(item=>{
+    const sale=item.quantity*item.priceCents;
+    weight+=quote.itemSubtotalCents?sale:item.quantity;
+    const target=Math.round(shared*weight/denominator);
+    const targetRevenue=Math.round(revenue*weight/denominator);
+    const cost=quote.lines.filter(l=>l.orderItemId===item.id).reduce((n,l)=>n+l.amountCents,0);
+    const amount=sale-cost+target-allocated;
+    const net=targetRevenue-booked;
+    allocated=target;
+    booked=targetRevenue;
+    return {item,sale,cost,profit:amount,revenue:net,margin:net>0?amount/net:null};
+  });
 }
