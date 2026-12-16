@@ -957,6 +957,7 @@
       <label>Recipe or material<select required id="extra-source"></select></label>
       <label>Quantity made<input id="extra-count" type="number" required min="1" step="1" value="1"></label>
       <label>Note (optional)<input id="extra-note" maxlength="200" placeholder="e.g. Thank-you keychains"></label>
+      <div id="extra-selections"></div>
       <div id="extra-lines"></div>
       <div id="extra-preview" aria-live="polite"></div>
       <label id="extra-warning" hidden><input type="checkbox" id="extra-confirm"> Use reserved stock even though an order may run short</label>
@@ -970,6 +971,7 @@
       <h2 id="quote-usage-heading">Record job actuals</h2>
       <button type="button" id="extra-add">Add unquoted production</button>
       <div id="extra-job-history"></div>
+      <div id="actual-selections"></div>
       <p id="job-actual-instructions" class="hint">Enter totals for the whole job. Change what you used or how long you worked. Costs use the original quote’s rates.</p>
       <div class="table-scroll"><table class="actuals-table"><thead><tr>
         <th scope="col">Cost item and unit</th><th scope="col">Quoted</th><th scope="col">Actual</th><th scope="col">Difference</th>

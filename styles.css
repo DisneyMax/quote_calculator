@@ -546,3 +546,14 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 #extra-history details, #extra-job-history details {padding:.6rem 0;overflow-wrap:anywhere}
 
 #undo-run {width:min(32rem,94vw);overflow-wrap:anywhere}
+
+.material-picker {margin: .65rem 0;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.material-picker .slot-toggle {display:flex;align-items:center;gap:.5rem;font-weight:500;cursor:pointer}
+.material-picker .slot-toggle input {width:1rem;height:1rem;min-height:0;margin:0}
+.material-choices:not(:empty), .slot-primary {display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem}
+.material-picker > .material-choices:not(:empty) {margin-top:.5rem;border-left:3px solid var(--border);padding:.5rem .8rem}
+.material-choices :is(select,label,input) {min-width:0;max-width:100%;width:100%}
+.material-choices button {justify-self:start}
+.slot-split {display:grid;grid-template-columns:minmax(0,1fr) 5rem auto;gap:.5rem;align-items:end}
+#extra-selections:empty,#actual-selections:empty {display:none}
+@media(max-width:640px){.slot-split {grid-template-columns:minmax(0,1fr) auto}.slot-split label:first-child{grid-column:1/-1}}

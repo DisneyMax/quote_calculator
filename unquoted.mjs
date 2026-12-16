@@ -1,13 +1,18 @@
-import {calculateQuote,quoteWorkflowStage} from './quote.mjs';
-import {recordStock,convertStockQuantity,quoteMaterialNeeds,applyQuoteUsage,reservationIndex,stockPosition} from './inventory.mjs';
+import {materialParts,calculateQuote,quoteWorkflowStage} from './quote.mjs';
+import {stockChange,recordStock,convertStockQuantity,quoteMaterialNeeds,applyQuoteUsage,reservationIndex,stockPosition} from './inventory.mjs';
 
 export const reasons=['Complimentary item','Promotional sample','Replacement','Material waste','Rework','Prototype','Personal use','Other'];
 
 export function productionLines(input,quantity){
   const batch=input.useBatches===false?{started:quantity,sellable:quantity}:input.batch;
-  return calculateQuote({batch,quantity,recipe:input.recipe,priceCents:0}).lines.map(line=>{
+  const sources=new Map(input.recipe.map(r=>[r.id,r]));
+  return materialParts(calculateQuote({batch,quantity,recipe:input.recipe,priceCents:0}).lines).map(line=>{
+    const source=sources.get(line.id);
     const {id,category,label,material,rate,totalUsage}=line;
-    return {id,category,label,material,rate,usage:totalUsage,scope:'order'};
+    return {id:material?JSON.stringify([id,material.id]):id,category,label,material,rate,
+      ...(source.scope==="order"?{fixed:true}:{}),
+      ...(source.slot?{rule:source.slot}:{}),
+      ...(line.itemCount?{itemCount:line.itemCount}:{}),usage:totalUsage,scope:'order'};
   });
 }
 
@@ -29,6 +34,8 @@ export function validateExtras(data){
   for(const {entry,job} of history(data)){
     if(ids.has(entry.id)||job&&!['completed','accepted','cancelled'].includes(quoteWorkflowStage(job)))throw Error('Duplicate or invalid production record.');
     if(entry.undoneAt!==undefined && (typeof entry.undoneAt!=="string"||!Number.isFinite(Date.parse(entry.undoneAt))))throw Error("Invalid production reversal date.");
+    if(entry.revision!==undefined&&(!Number.isSafeInteger(entry.revision)||entry.revision<1||!Number.isFinite(Date.parse(entry.editedAt))))
+      throw Error("Invalid production edit history.");
     ids.add(entry.id);
     if(productionCost(entry).productionCents!==entry.cost)throw Error('Production cost does not match saved usage.');
   }
@@ -76,7 +83,7 @@ export function checkProductionMerge(incoming,next){
   }
   for(const item of incoming.materials){
     for(const movement of item.movements??[]){
-      if(movement.productionId&&!materials.get(item.id)?.movements?.some(m=>m.productionId===movement.productionId&&m.kind===movement.kind))throw Error(error);
+      if(movement.productionId&&!materials.get(item.id)?.movements?.some(m=>m.productionId===movement.productionId&&m.kind===movement.kind&&m.productionRevision===movement.productionRevision&&m.amount===movement.amount))throw Error(error);
     }
   }
 }
@@ -91,13 +98,24 @@ export function undoExtra(data,id,at=new Date().toISOString()){
     const moves=item.movements?.filter(m=>m.productionId===id)??[];
     const expected=remaining.delete(item.id);
     if(!expected&&!moves.length)return item;
-    if(!expected||moves.length!==1||moves[0].kind!=="use")
+    const latest=moves.at(-1);
+    let revision=-1;
+    for(const move of moves){
+      const n=move.productionRevision??0;
+      if(!Number.isSafeInteger(n)||n<=revision||n>(entry.revision??0)||
+        (n===0?move.kind!=="use":typeof move.productionBalance!=="string"))
+        throw Error("Cannot verify the production changes for "+item.name+".");
+      revision=n;
+    }
+    const balance=latest?.productionBalance??latest?.amount;
+    if(!expected&&balance==="0")return item;
+    if(!expected||!latest||balance==="0")
       throw Error("Cannot verify the original stock deduction for "+item.name+". Nothing was changed.");
     // Restore the actual rounded deduction in today's unit, preserving later movements.
-    const amount=convertStockQuantity(moves[0].amount,moves[0].unit,item.unit);
+    const amount=convertStockQuantity(balance,latest.unit,item.unit);
     const result=recordStock(item,{kind:"receive",amount,date:at,note:("Undo production · "+entry.reason+" · "+entry.product).slice(0,200)});
-    result.movements.at(-1).productionId=id;
-    stock.push({name:item.name,unit:item.unit,amount,before:item.stock,after:result.stock});
+    Object.assign(result.movements.at(-1),{productionId:id,productionRevision:(entry.revision??0)+1,productionBalance:"0"});
+    stock.push({id:item.id,name:item.name,unit:item.unit,amount,before:item.stock,after:result.stock});
     return result;
   });
   if(remaining.size)throw Error("A material used in this run was deleted. Restore the material from backup before undoing production.");
@@ -106,4 +124,49 @@ export function undoExtra(data,id,at=new Date().toISOString()){
   if(job)next.quotes=data.quotes.map(q=>q===job?{...q,unquoted:reverse(q.unquoted)}:q);
   else next.unquoted=reverse(data.unquoted);
   return {next,stock,job,entry};
+}
+
+// Compare against the posted deduction, including prior corrections, in today's units.
+// The simulated undo is never persisted. Only the difference moves stock.
+export function previewEdit(data,original,changes,at=new Date().toISOString()){
+  const {entry,job,stock:posted}=undoExtra(data,original.id,at);
+  if(entry!==original)throw Error("Production changed. Reopen the record before editing.");
+  const revision=(entry.revision??0)+1;
+  const edited={...entry,quantity:changes.quantity,reason:changes.reason,note:changes.note,
+    lines:changes.lines,editedAt:at,revision};
+  const cost=productionCost(edited);
+  edited.cost=cost.productionCents;
+  const before=new Map(posted.map(s=>[s.id,s.amount]));
+  const after=new Map();
+  for(const need of quoteMaterialNeeds(cost.lines,data.materials)){
+    if(!need.matchingUnit||need.movementQuantity==="0")throw Error("Check the unit and amount for "+need.label+".");
+    after.set(need.id,need.movementQuantity);
+  }
+  const reservations=reservationIndex(data.quotes,data.materials);
+  const stock=[];
+  const materials=data.materials.map(item=>{
+    const balance=after.get(item.id)??"0";
+    const {amount,kind}=stockChange(before.get(item.id)??"0",balance);
+    if(amount==="0")return item;
+    let result;
+    try{
+      result=recordStock(item,{kind,amount,date:at,note:("Edit production · "+edited.product+" · "+edited.reason).slice(0,200)});
+    }catch(e){throw Error(item.name+" · "+e.message);}
+    Object.assign(result.movements.at(-1),{productionId:entry.id,productionRevision:revision,productionBalance:balance});
+    const position=stockPosition(result,reservations);
+    stock.push({name:item.name,amount,unit:item.unit,kind,before:item.stock,after:result.stock,
+      warning:kind==="use"&&(position.unknown||position.shortage!=="0")});
+    return result;
+  });
+  const replace=rows=>rows.map(r=>r===entry?edited:r);
+  const next={...data,materials};
+  if(job)next.quotes=data.quotes.map(q=>q===job?{...q,unquoted:replace(q.unquoted)}:q);
+  else next.unquoted=replace(data.unquoted);
+  return {next,stock,cost};
+}
+
+export function saveEdit(data,original,changes,allowReserved=false){
+  const {next,stock}=previewEdit(data,original,changes);
+  if(!allowReserved&&stock.some(s=>s.warning))throw Error("Confirm the stock reservation warning before saving.");
+  return next;
 }

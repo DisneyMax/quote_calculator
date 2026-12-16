@@ -7,7 +7,7 @@ import {monthly} from "./forecast.mjs";
 import {monthToDate, contributesTo, cashBreakdown, paymentPriority, needsReview, confirmPurchase, attach, bundle, restoreDocuments, restoreSummary, verifyDocuments, documentBytes, paymentRows, balanceAfter, mergeOrder, orderId, cash, validateEntry} from "./books.mjs";
 import { dailyQueue, dueWork, triage, planSchedule, weeklyLoad, shiftDay, weekday } from "./calendar.mjs";
 import { recoveryPoints, recoverySetting, saveRecoverySetting, saveRecoveryPoint, readRecoveryPoint, writeFolderBackup, createWorkspaceStore, emptyWorkspace, previewWorkspaceMerge, reviewWorkspaceChanges, validateWorkspace, WorkspaceConflict, workspaceKey } from "./workspace-store.mjs";
-import { productResults, combineItems, firstItem, orderItem, validateOrder, itemResults, costComparison, jobEconomics, summarizeJobs, rankProducts, repeatPrice, advanceQuoteWorkflow, applyActualsToRecipe, calculateActualJob, calculateCutArea, calculateQuote, machineRate, quoteWorkflowStage, solvePrice } from "./quote.mjs";
+import { materialParts, fitsSlot, productResults, combineItems, firstItem, orderItem, validateOrder, itemResults, costComparison, jobEconomics, summarizeJobs, rankProducts, repeatPrice, advanceQuoteWorkflow, applyActualsToRecipe, calculateActualJob, calculateCutArea, calculateQuote, machineRate, quoteWorkflowStage, solvePrice } from "./quote.mjs";
 import { luggageTag } from "./examples/luggage-tag-data.mjs";
 import { applyImportedMaterial, importDocumentKey, matchesImport, materialSources, readMaterialImport } from "./material-import.mjs";
 import { restockPlan, openPurchase, receivePurchase, remainingOrderQuantity, validatePurchaseOrders, applyQuoteUsage, canonicalStockUnit, convertMaterialUnit, convertStockQuantity, reservationNeeds, reservationIndex, stockPosition, reservesStock, matchesMaterialSearch, quoteMaterialNeeds, receiptKey, recordStock } from "./inventory.mjs";
@@ -103,8 +103,11 @@ async function persist(next, message) {
     } catch (error) {
       if (!(error instanceof WorkspaceConflict) || byId("workspace-conflict-dialog").open) throw error;
       const latest = store.read();
-      if(extraHistory(next).length>extraHistory(expected.data).length ||
-         extraHistory(next).filter(r=>r.entry.undoneAt).length>extraHistory(expected.data).filter(r=>r.entry.undoneAt).length) throw Error("Stock or reservations may have changed in another tab. Reload and review production again.");
+      const previousRuns=new Map(extraHistory(expected.data).map(({entry})=>[entry.id,entry]));
+      if(extraHistory(next).some(({entry})=>{
+        const previous=previousRuns.get(entry.id);
+        return !previous||previous.revision!==entry.revision||previous.undoneAt!==entry.undoneAt;
+      }))throw Error("Stock or reservations may have changed in another tab. Reload and review production again.");
       if(profile(expected.data).currency!==profile(latest.data).currency) throw Error("The currency changed in another tab. Reload before saving.");
       if(next.bank!==expected.data.bank && (latest.raw!==expected.raw)) throw Error("Bank review changed in another tab. Reload before saving bank activity.");
       const review = reviewWorkspaceChanges(expected.data, next, latest.data);
@@ -402,6 +405,7 @@ function addOrderBox(item){
       box.remove();syncCart();syncAllocations();update();
     }));
   box.append(element("legend",item.product),fields,photo,controls);
+  for(const row of box.snapshot.recipe.filter(r=>r.slot))box.append(materialPicker(row,()=>box.querySelector('[data-item="quantity"]').valueAsNumber,update));
   byId("order-extras").append(box);
 }
 
@@ -517,6 +521,7 @@ function readFirstProduct(rows,extras) {
         scope: input("scope").value,
         usage: normalizeDecimal(input("usage").value),
         material: row.materialSnapshot ?? null,
+        ...(row.choice?.slot?structuredClone({slot:row.choice.slot,mix:row.choice.mix??[]}):{}),
         ...(row.dataset.preset ? { preset: row.dataset.preset } : {}),
         ...(row.shopRate ? { shopRate: row.shopRate } : {}),
         ...(row.cutArea ? { cutArea: row.cutArea } : {}),
@@ -572,6 +577,7 @@ function syncQuoteCustomerLink() {
 }
 
 function update() {
+  form.querySelectorAll(".material-picker").forEach(panel=>panel.sync());
   syncAllocations();
   byId("order-summary").replaceChildren();
   syncQuoteCustomerLink();
@@ -683,6 +689,136 @@ function materialNeedRow(need) {
   return line;
 }
 
+function materialChoice(item){
+  const {label,material,rate}=materialRow(item);
+  return {label,material,rate};
+}
+
+function pickSnapshot(row){
+  const {label,material,rate,mix=[]}=row;
+  return structuredClone({label,material,rate,mix});
+}
+
+// A picker owns only the calling editor's working copy. Never mutate a saved quote or catalog entry.
+function materialPicker(line,getCount,changed,{configure=false,locked=false,quoted=null}={}){
+  const panel=element("div",null,"material-picker");
+  const body=element("div",null,"material-choices");
+  const initial=[line,...(line.mix??[]),...(quoted?[quoted,...(quoted.mix??[])]:[])].map(({material,rate,label})=>({material,rate,label}));
+  const type=line.material.type??workspace.materials.find(m=>m.id===line.material.id)?.type??"other";
+  if(configure){
+    const label=element("label",null,"slot-toggle");
+    const toggle=element("input");
+    toggle.type="checkbox";
+    toggle.checked=!!line.slot;
+    toggle.onchange=()=>{
+      if(toggle.checked){
+        const item=workspace.materials.find(m=>m.id===line.material.id);
+        if(item)line.material={...line.material,type,weight:line.material.weight??item.weight};
+        line.slot={type};
+      }else{
+        delete line.slot;
+        delete line.mix;
+      }
+      render();changed();
+    };
+    label.append(toggle,"Allow material choices for this recipe");
+    panel.append(label);
+  }
+  panel.append(body);
+  let remaining;
+  panel.sync=()=>{
+    if(!remaining||!line.slot)return;
+    const count=getCount();
+    const left=count-(line.mix??[]).reduce((n,p)=>n+p.quantity,0);
+    remaining.textContent=Number.isSafeInteger(left)?left+" of "+count+" items · "+line.material.name:"Enter whole item counts";
+    remaining.className=left>=1?"hint":"loss";
+  };
+  function render(){
+    body.replaceChildren();
+    if(!line.slot)return;
+    const slot=line.slot;
+    if(configure&&type==="leather"){
+      const rules=element("div",null,"fields");
+      for(const [key,title] of [["min","Min weight (oz)"],["max","Max weight (oz)"]]){
+        const label=element("label",title);
+        const input=element("input");
+        Object.assign(input,{type:"number",min:1,max:16,step:0.5,placeholder:"Any",value:slot[key]??""});
+        input.oninput=()=>{
+          if(!input.value)delete slot[key];else slot[key]=input.valueAsNumber;
+          options();changed();
+        };
+        label.append(input);rules.append(label);
+      }
+      body.append(rules);
+    }
+    const list=element("div",null,"material-choices");
+    body.append(list);
+    function options(){
+      const available=workspace.materials.filter(m=>fitsSlot(line,m));
+      list.replaceChildren();
+      const selected=[line,...(line.mix??[])];
+      for(const [index,part] of selected.entries()){
+        const group=element("div",null,index?"slot-split":"slot-primary");
+        const label=element("label",index?"Additional material":"Material · "+slot.type+" · "+line.material.unit);
+        const picker=element("select");
+        const choices=available.filter(m=>!selected.some(other=>other!==part&&other.material.id===m.id));
+        if(!choices.some(m=>m.id===part.material.id))picker.add(new Option(part.material.name+" · check compatibility",part.material.id));
+        for(const m of choices){
+          const rate=initial.find(i=>i.material.id===m.id)?.rate??{cents:m.cost,units:m.purchase};
+          picker.add(new Option(materialOptionLabel(m)+" · "+m.stock+" on hand · "+formatMoney(rate.cents)+" / "+rate.units+" "+m.unit,m.id));
+        }
+        picker.value=part.material.id;
+        picker.disabled=locked;
+        picker.onchange=()=>{
+          const source=choices.find(m=>m.id===picker.value);
+          Object.assign(part,initial.find(i=>i.material.id===source.id&&fitsSlot(line,i.material))??materialChoice(source));
+          options();changed();
+        };
+        label.append(picker);
+        group.append(label);
+        if(index){
+          const count=element("input");
+          Object.assign(count,{type:"number",min:1,step:1,required:true,value:part.quantity,disabled:locked});
+          count.oninput=()=>{part.quantity=count.valueAsNumber;panel.sync();changed();};
+          const qty=element("label","Items");
+          qty.append(count);
+          group.append(qty);
+          if(!locked)group.append(action("Remove split",()=>{line.mix.splice(index-1,1);options();changed();}));
+        }else{
+          remaining=element("span");
+          group.append(remaining);
+        }
+        list.append(group);
+      }
+      const next=available.find(m=>!selected.some(p=>p.material.id===m.id));
+      if(next&&!locked)list.append(action("Split materials",()=>{
+        (line.mix??=[]).push({...materialChoice(next),quantity:1});options();changed();
+      }));
+      if(configure)list.append(element("small","Saving the recipe keeps the first material as default. Splits apply to this order only.","hint"));
+      if(locked)list.append(element("small","Saved material selections","hint"));
+      panel.sync();
+    }
+    options();
+  }
+  render();
+  return panel;
+}
+
+function configureRecipeLine(row,cost){
+  const line=structuredClone(cost);
+  row.choice=line;
+  const field=name=>row.querySelector('[data-field="'+name+'"]');
+  const picker=materialPicker(line,()=>byId("quantity").valueAsNumber,()=>{
+    row.materialSnapshot=line.material;
+    row.querySelector("legend").textContent=field("label").value=line.label;
+    field("rateCost").value=line.rate.cents/100;
+    field("rateUnits").value=line.rate.units;
+    row.querySelector(".material-source").textContent=line.mix?.length?"Rate fields show the first material. Line total includes all selections.":"Library rate · "+line.material.unit;
+    update();
+  },{configure:true});
+  row.querySelector(".material-source").after(picker);
+}
+
 function addRow(cost) {
   const row = byId("cost-row").content.firstElementChild.cloneNode(true);
   row.dataset.id = cost.id ?? crypto.randomUUID();
@@ -698,6 +834,7 @@ function addRow(cost) {
   });
   if (cost.material) {
     row.materialSnapshot = { ...cost.material };
+    configureRecipeLine(row,cost);
     for (const field of ["label", "rateCost", "rateUnits"]) {
       row.querySelector(`[data-field="${field}"]`).readOnly = true;
     }
@@ -707,6 +844,7 @@ function addRow(cost) {
       ? `Library rate · using ${cost.rate.units} ${cost.material.unit} from a ${quantityRange(cost.rate.units, cost.material.purchaseUpper, cost.material.purchasePlus)} ${cost.material.unit} purchase`
       : `Library rate · ${cost.material.unit}`;
     const type = cost.material.type ?? workspace.materials.find(item => item.id === cost.material.id)?.type;
+    if(cost.mix?.length)source.textContent="Rate fields show the first material. Line total includes all selections.";
     if (type === "leather") enableCutArea(row, cost);
     if (type === "filament" && /^(?:g|grams?)$/i.test(cost.material.unit.trim())) {
       row.querySelector('[data-field="usage"]').closest("label").querySelector("span").textContent = "Filament used (grams)";
@@ -1863,7 +2001,8 @@ function materialRow(item, existing = {}) {
   return {
     id: existing.id, category: existing.category ?? "material",
     scope: existing.scope ?? "sellableUnit", usage: existing.usage ?? 1,
-    label: materialOptionLabel(item), material: { id: item.id, name: item.name, type: item.type, unit: item.unit, effectiveAt: item.effectiveAt,
+    ...(existing.slot?{slot:existing.slot,mix:existing.mix??[]}:{}),
+    label: materialOptionLabel(item), material: { id: item.id, name: item.name, type: item.type, weight:item.weight, unit: item.unit, effectiveAt: item.effectiveAt,
       purchaseUpper: item.purchaseUpper, purchasePlus: item.purchasePlus },
     rate: { cents: item.cost, units: item.purchase },
     ...(existing.cutArea ? { cutArea: existing.cutArea } : {}),
@@ -1877,7 +2016,12 @@ function useCurrentRates(input) {
     recipe: input.recipe.map(row => {
       if (row.shopRate || row.preset) return shopRateCost(row.shopRate?.id ?? row.preset, row) ?? row;
       const item = workspace.materials.find(material => material.id === row.material?.id);
-      return item && canonicalStockUnit(item.unit) === canonicalStockUnit(row.material.unit) ? materialRow(item, row) : row;
+      const refreshed=item && canonicalStockUnit(item.unit)===canonicalStockUnit(row.material.unit) ? materialRow(item,row) : row;
+      if(!row.mix?.length)return refreshed;
+      return {...refreshed,mix:row.mix.map(part=>{
+        const source=workspace.materials.find(m=>m.id===part.material.id);
+        return source&&fitsSlot(row,source)?{...materialChoice(source),quantity:part.quantity}:part;
+      })};
     }),
   };
 }
@@ -1890,7 +2034,7 @@ function reviewMaterialConversion(previous, edited) {
   }
   const converted = convertMaterialUnit({ ...edited, unit: previous.unit }, edited.unit);
   validateMaterial(converted);
-  const linked = record => record.input.recipe.some(row => row.material?.id === previous.id);
+  const linked = record => record.input.recipe.some(row => row.material?.id === previous.id||row.mix?.some(p=>p.material.id===previous.id));
   const recipes = workspace.products.filter(linked).length;
   const drafts = workspace.quotes.filter(item => !item.final && linked(item)).length;
   const labels = { purchase: "Purchase quantity", purchaseUpper: "Purchase upper estimate", stock: "Stock on hand",
@@ -2032,6 +2176,7 @@ byId("save-product-recipe").addEventListener("click", safely(async () => {
   const duplicate = workspace.products.some(item => item.id !== existing?.id && item.input.product.toLowerCase() === input.product.toLowerCase());
   if (duplicate) throw new Error("A recipe already uses this name. Load it to update it or choose a different product name.");
   const { recipeId, ...content } = reusableQuoteInput(input);
+  content.recipe=content.recipe.map(({mix,...row})=>row);
   const item = { ...existing, id: existing?.id ?? crypto.randomUUID(), input: {
     ...content, batch: { ...input.batch, partialStarted: null },
     customer: customerQuoteContent(input.customer),
@@ -2615,6 +2760,18 @@ function openQuoteUsage(item, correcting = false) {
   const needs = quoteMaterialNeeds(quote.lines,workspace.materials,reservations(),item.id);
   const tracked = quote.lines.some(line => line.material?.id);
   const logged=trackedMinutes(item);
+  const selectors=byId("actual-selections");
+  selectors.replaceChildren();
+  selectors.records=[];
+  for(const row of item.input.recipe.filter(r=>r.slot)){
+    const saved=item.actualJob?.selections?.[row.id];
+    const current=structuredClone({...row,...saved});
+    const part=item.input.items?.find(p=>p.id===row.orderItemId);
+    selectors.records.push(current);
+    selectors.append(element("strong","Actual material · "+row.label),
+      materialPicker(current,()=>part?.quantity??item.input.quantity,updateJobActuals,{locked:recorded||!!item.stockRecordedAt,quoted:row}));
+  }
+  if(selectors.records.length)selectors.append(element("p","Enter the total used across all colors below. It is divided by item count. The original quote stays unchanged.","hint"));
   const lines = byId("quote-usage-lines");
   lines.replaceChildren(...quote.lines.map(line => {
     const isTime = ["labor", "ownerLabor", "machine"].includes(line.category);
@@ -2658,6 +2815,9 @@ function openQuoteUsage(item, correcting = false) {
   byId("job-actual-instructions").textContent = recorded
     ? "Actual quantities use the original quote rates. Correcting actuals does not change stock already deducted. Use Correct stock count in the Material library if inventory needs an adjustment."
     : "Enter totals for the whole job. Change what you used or how long you worked. Costs use the original quote’s rates.";
+  if(selectors.records.length)byId("job-actual-instructions").textContent=recorded?
+    "Saved rates are preserved. Correcting actual quantities does not change stock already deducted.":
+    "Quoted materials keep their original rates. New substitutions use current library rates. Review the stock preview before saving.";
   if(logged.size && !item.actualJob) byId("job-actual-instructions").textContent+=" Logged minutes replace quoted time on matching rows. Review all other estimates before saving.";
   byId("cancel-quote-usage").textContent = recorded ? "Close" : "Cancel";
   byId("save-job-actuals").hidden = recorded;
@@ -2683,6 +2843,10 @@ function savedRecipeFor(item) {
   return matches.length===1?matches[0]:null;
 }
 
+function actualSelections(){
+  return Object.fromEntries(byId("actual-selections").records.map(row=>[row.id,pickSnapshot(row)]));
+}
+
 function jobActualAmounts() {
   return Object.fromEntries(Array.from(quoteUsageForm.querySelectorAll("[data-line-id]"), input =>
     [input.dataset.lineId, normalizeDecimal(input.value)]));
@@ -2701,11 +2865,17 @@ function updateJobActuals() {
   stockPreview.replaceChildren();
   for (const cell of quoteUsageForm.querySelectorAll(".actual-difference")) cell.textContent = "—";
   try {
-    const result=jobEconomics(item,{amounts:jobActualAmounts(),...actualSellingCosts()});
+    const result=jobEconomics(item,{amounts:jobActualAmounts(),selections:actualSelections(),...actualSellingCosts()});
     const {estimated,actual}=result;
     const fields = quoteUsageForm.querySelectorAll("[data-line-id]");
     estimated.lines.forEach((line, index) => {
       const field = fields[index];
+      if(line.slot){
+        const heading=field.closest("tr").querySelector("th");
+        const selected=materialParts([actual.lines[index]]).map(p=>p.material.name).join(" + ");
+        heading.textContent=selected+" · "+line.material.unit;
+        heading.append(element("small","Quoted · "+materialParts([line]).map(p=>p.material.name).join(" + "),"hint"));
+      }
       field.closest("tr").querySelector(".actual-difference").textContent =
         displayActualQuantity(field.valueAsNumber - Number(line.totalUsage));
     });
@@ -2782,7 +2952,8 @@ quoteUsageForm.addEventListener("submit", async event => {
       throw new Error("Actuals can only be recorded for a completed job.");
     }
     const amounts = jobActualAmounts();
-    const { actual } = calculateActualJob(item.input, amounts);
+    const selections=actualSelections();
+    const { actual } = calculateActualJob(item.input, amounts, selections);
     const now = new Date().toISOString();
     const deduct = !item.stockRecordedAt && quoteUsageForm.elements.namedItem("deduct-stock").checked;
     const uses = deduct ? actualStockUses(actual) : [];
@@ -2790,7 +2961,7 @@ quoteUsageForm.addEventListener("submit", async event => {
       throw Error("A linked material is missing or its unit is incompatible. Review the library before deducting stock.");
     const note = `${item.input.product}${item.input.customer?.reference ? " · " + item.input.customer.reference : ""}`;
     const materials = uses.length ? applyQuoteUsage(workspace.materials, uses, note, now) : workspace.materials;
-    const updated = { ...item, pendingStock:false, actualJob: { recordedAt: item.actualJob?.recordedAt ?? now, amounts, ...actualSellingCosts() },
+    const updated = { ...item, pendingStock:false, actualJob: { recordedAt: item.actualJob?.recordedAt ?? now, amounts, selections, ...actualSellingCosts() },
       ...(uses.length ? { stockRecordedAt: now } : {}) };
     const quotes = workspace.quotes.map(quote => quote.id === item.id ? updated : quote);
     await persist({ ...workspace, materials, quotes }, `Job actuals saved for ${item.input.product}.`);
@@ -3518,7 +3689,7 @@ function renderInternalQuote(input, quote, pair) {
     ownerLabor: "Owner labor", packaging: "Packaging" };
   byId("internal-quote-table").hidden = !quote.lines.length;
   byId("internal-quote-no-costs").hidden = Boolean(quote.lines.length);
-  byId("internal-quote-lines").replaceChildren(...quote.lines.map(line => {
+  byId("internal-quote-lines").replaceChildren(...materialParts(quote.lines).map(line => {
     const category = labels[line.category] ?? "Production cost";
     const time = ["labor", "ownerLabor", "machine"].includes(line.category);
     const unit = time ? "min" : line.material?.unit ?? "units";
@@ -3622,7 +3793,7 @@ function quoteCsv() {
   download("dacha-craft-quote.csv", "text/csv", csv([
     ["Product", "Channel", "Category", "Name", "Material ID", "Scope", "Count", "Usage", "Rate cents "+profile(workspace).currency, "Rate quantity", "Amount cents "+profile(workspace).currency],
     ...(input.items??[]).map(i=>[i.product,input.channel,"Sale","","","",i.quantity,"",i.priceCents,1,i.quantity*i.priceCents]),
-    ...result.lines.map(line => [input.product, input.channel, line.category, line.label, line.material?.id,
+    ...materialParts(result.lines).map(line => [input.product, input.channel, line.category, line.label, line.material?.id,
       line.scope, line.count, line.usage, line.rate.cents, line.rate.units, line.amountCents]),
     ...[["Customer total", result.customerTotalCents], ["Production total", result.productionCents],
       ["Shipping charged to customer", result.shippingChargeCents], ["Seller-paid shipping", result.shippingCents],
@@ -4197,11 +4368,15 @@ byId("refresh-rates").addEventListener("click", safely(() => {
   const rateText = rate => formatMoney(rate.cents) + " per " + rate.units;
   const changes = proposed.recipe.flatMap((row, index) => {
     const original = input.recipe[index];
+    const splitChanges=(row.mix??[]).flatMap((p,i)=>{
+      const old=original.mix[i];
+      return JSON.stringify(old.rate)===JSON.stringify(p.rate)?[]:[element("li",p.label+" · "+rateText(old.rate)+" → "+rateText(p.rate))];
+    });
     const converted = original.material?.unit !== row.material?.unit;
-    if (!converted && JSON.stringify(original.rate) === JSON.stringify(row.rate)) return [];
+    if (!converted && JSON.stringify(original.rate) === JSON.stringify(row.rate)) return splitChanges;
     const usage = converted ? " · usage " + original.usage + " " + original.material.unit +
       " → " + row.usage + " " + row.material.unit : "";
-    return [element("li", row.label + " · " + rateText(original.rate) + " → " + rateText(row.rate) + usage)];
+    return [element("li", row.label + " · " + rateText(original.rate) + " → " + rateText(row.rate) + usage),...splitChanges];
   });
   const content = [element("p", changes.length ? "Production cost " + formatMoney(previous.productionCents) +
     " → " + formatMoney(revised.productionCents) + " · estimated profit " + formatMoney(previous.profitCents) +
@@ -4291,8 +4466,10 @@ function generateQuoteText(key, generate, emptyMessage) {
   const field = byId("quote-" + key);
   const draft = generate(Array.from(recipe.children, row => {
     const value = name => row.querySelector(`[data-field="${name}"]`).value;
-    return { category: value("category"), usage: value("usage"), label: value("label"), material: row.materialSnapshot };
-  }));
+    return [{label:value("label"),material:row.materialSnapshot},...(row.choice?.mix??[])].map(part=>({
+      category:value("category"),usage:value("usage"),label:part.label,material:part.material
+    }));
+  }).flat());
   status.hidden = false;
   if (!draft || draft.length > field.maxLength) {
     status.textContent = draft ? "The generated text is too long. Enter a shorter version." : emptyMessage;
@@ -4903,7 +5080,7 @@ function renderBooks() {
     for(const f of row.files) buttons.push(action(f.name,async()=>download(f.name,"application/octet-stream",await documentBytes(f.id))));
     const stock=workspace.materials.filter(m=>materialSources(m).some(s=>row.kind==="Purchase"&&orderId(s)&&orderId(s)===orderId(row)));
     for(const m of stock) buttons.push(action(m.name,()=>{showView("library-view");editMaterial(m)}));
-    for(const q of workspace.quotes.filter(q=>q.actualJob&&q.input.recipe.some(line=>stock.some(m=>m.id===line.material?.id))))
+    for(const q of workspace.quotes.filter(q=>q.actualJob&&stock.length&&materialParts(jobEconomics(q).actual.lines).some(line=>stock.some(m=>m.id===line.material?.id))))
       buttons.push(action("Actuals · "+q.input.product,()=>openQuoteUsage(q)));
     list.append(record([row.kind, row.id?formatMoney(row.cents):formatMoney(orderPaymentTotal(job))+" due",row.vendor,row.order,row.customer,row.product].filter(Boolean).join(" · "),
       [metric&&"Included "+formatMoney(cashBreakdown(row)[metric]),row.event,row.category,row.splits?.map(s=>s.category+" "+formatMoney(s.cents)).join(" / "),row.personal?"Paid personally":row.sourceAccount||row.account,row.bankLine&&("Statement "+row.bankLine.posted+" · "+row.bankLine.description),review?"Needs review":!row.paid?"Unpaid":row.matched?"Matched":"Unmatched",
@@ -5870,7 +6047,7 @@ function editCatalog(product,variant=null){
     const picker=element("select");
     if(row.material){
       const label=element("label","Material");
-      const options=workspace.materials.filter(m=>m.unit===unit && m.id!==row.material.id);
+      const options=workspace.materials.filter(m=>m.unit===unit && m.id!==row.material.id && (!row.slot||fitsSlot(row,m)));
       choices(picker,"Base · "+row.material.name,options.map(m=>[materialOptionLabel(m),m.id]));
       const selected=edit?.replacement?.material;
       if(selected){
@@ -6004,6 +6181,8 @@ function catalogRow(product,variant){
     if(issues.length) details.querySelector("summary").className="loss";
     for(const n of needs) details.append(materialNeedRow(n));
     for(const line of quote.lines){
+      if(line.slot)details.append(element("strong","Configurable · "+line.slot.type+
+        (line.slot.min||line.slot.max?" · "+(line.slot.min??1)+"–"+(line.slot.max??16)+" oz":"")+" · "+line.material.unit));
       const unit=line.material?.unit??(["machine","ownerLabor","labor"].includes(line.category)?"min":"units");
       details.append(element("p",(line.label||line.category)+" · "+line.totalUsage+" "+unit+" · "+formatMoney(line.amountCents),"hint"));
     }
@@ -6355,7 +6534,7 @@ function leaveSettings(){
   return true;
 }
 
-import {reasons,productionLines,history as extraHistory,validateExtras,previewExtra,saveExtra,undoExtra,checkProductionMerge} from "./unquoted.mjs";
+import {reasons,productionLines,history as extraHistory,validateExtras,previewEdit,saveEdit,previewExtra,saveExtra,undoExtra,checkProductionMerge} from "./unquoted.mjs";
 
 function extraUnit(line){
   return line.material?.unit || (["labor","ownerLabor","machine"].includes(line.category)?"min":"units");
@@ -6380,10 +6559,11 @@ function renderExtras(item){
     if(!item)row.append(job?jobLink(job,extraJobName(job)):element("p","Standalone"));
     if(entry.note)row.append(element("p",entry.note));
     const list=element("ul");
-    for(const l of entry.lines)list.append(element("li",(l.label||l.category)+" · "+l.usage+" "+extraUnit(l)));
+    for(const l of entry.lines)list.append(element("li",(l.label||l.category)+(l.itemCount?" · "+l.itemCount+" items":"")+" · "+l.usage+" "+extraUnit(l)));
     row.append(list);
     if(entry.undoneAt)row.append(element("p","Undone "+new Date(entry.undoneAt).toLocaleString()+" · excluded from costs","hint"));
-    else row.append(action("Undo production",()=>confirmUndoRun(entry.id)));
+    else row.append(action("Edit production",()=>openExtra(job?.id,entry)),action("Undo production",()=>confirmUndoRun(entry.id)));
+    if(entry.editedAt)row.append(element("p","Last edited "+new Date(entry.editedAt).toLocaleString(),"hint"));
     box.append(row);
   }
 }
@@ -6430,13 +6610,32 @@ const extraSource=byId("extra-source");
 const extraJob=byId("extra-job");
 const extraCount=byId("extra-count");
 let extraSession;
-function openExtra(jobId=""){
+function openExtra(jobId="",original=null){
   extraForm.reset();
   extraSession={data:workspace,id:crypto.randomUUID(),sources:[],lines:[]};
   choices(extraJob,"Standalone · no order",workspace.quotes.filter(q=>["accepted","completed"].includes(quoteWorkflowStage(q))).map(q=>[extraJobName(q),q.id]));
   extraJob.value=jobId;
-  extraJob.disabled=!!jobId;
+  extraJob.disabled=!!jobId||!!original;
+  extraSource.disabled=!!original;
+  extraSource.closest("label").hidden=!!original;
+  byId("extra-heading").textContent=original?"Edit production · "+original.product:"Record unquoted production";
+  byId("extra-save").textContent=original?"Save changes":"Record production";
+  byId("extra-heading").nextElementSibling.textContent=original?
+    "Changing quantity scales recorded totals proportionally, except known fixed costs. Review the amounts, especially batch and setup time. Only differences are posted. Customer prices stay unchanged.":
+    "Saving deducts stock immediately. Linked costs count toward job actuals. Customer prices and documents stay unchanged.";
   byId("extra-reason").replaceChildren(...reasons.map(r=>new Option(r,r)));
+  if(original){
+    if(jobId&&!extraJob.value)extraJob.add(new Option(extraJobName(workspace.quotes.find(q=>q.id===jobId)),jobId,true,true));
+    Object.assign(extraSession,{original,id:original.id,product:original.product,lines:structuredClone(original.lines),
+      basis:new Map(original.lines.map(l=>[l.id,{usage:l.usage,quantity:original.quantity}]))});
+    byId("extra-selections").replaceChildren();
+    byId("extra-note").value=original.note;
+    byId("extra-reason").value=original.reason;
+    extraCount.value=original.quantity;
+    editRunLines();
+    extraDialog.showModal();
+    return;
+  }
   extraSource.replaceChildren(new Option("Choose a recipe or material",""));
   function group(label,entries){
     if(!entries.length)return;
@@ -6456,21 +6655,47 @@ function openExtra(jobId=""){
 }
 function buildExtraLines(){
   const session=extraSession;
+  const box=byId("extra-selections");
+  box.replaceChildren();
+  const source=session.sources[Number(extraSource.value)-1];
+  session.input=null;
+  session.product=source?.name;
+  try{
+    if(source){
+      session.input=structuredClone(source.input());
+      for(const row of session.input.recipe.filter(r=>r.slot)){
+        box.append(element("strong",row.label),materialPicker(row,()=>extraCount.valueAsNumber,()=>updateRunLines(true)));
+      }
+    }
+  }catch(error){
+    session.error=error.message;
+    byId("extra-lines").replaceChildren();
+    previewRun();return;
+  }
+  updateRunLines();
+}
+
+function updateRunLines(keepEdits=false){
+  const session=extraSession;
+  const previous=new Map(keepEdits?session.lines.filter(l=>l.edited).map(l=>[l.id,l.usage]):[]);
   session.lines=[];
+  byId("extra-selections").querySelectorAll(".material-picker").forEach(panel=>panel.sync());
   const container=byId("extra-lines");
   container.replaceChildren();
-  const source=session.sources[Number(extraSource.value)-1];
-  session.product=source?.name;
   session.error="";
-  if(source&&extraCount.validity.valid){
+  if(session.input&&extraCount.validity.valid){
     try{
-      session.lines=productionLines(source.input(),extraCount.valueAsNumber);
+      session.lines=productionLines(session.input,extraCount.valueAsNumber);
       container.append(element("strong","Total used for this run"),element("p","Changing quantity resets these amounts. Only library materials reduce stock.","hint"));
       for(const line of session.lines){
-        const label=element("label",(line.label||line.category)+" ("+extraUnit(line)+")"+(line.material?.id?"":" · cost only"));
+        const label=element("label",(line.label||line.category)+(line.itemCount?" · "+line.itemCount+" items":"")+" ("+extraUnit(line)+")"+(line.material?.id?"":" · cost only"));
         const input=element("input");
         Object.assign(input,{type:"number",step:"any",min:"0",required:true,value:line.usage});
-        input.oninput=()=>{line.usage=input.value;previewRun();};
+        if(previous.has(line.id)&&!line.material){
+          line.edited=true;
+          input.value=line.usage=previous.get(line.id);
+        }
+        input.oninput=()=>{line.usage=input.value;line.edited=true;previewRun();};
         label.append(input);
         container.append(label);
       }
@@ -6478,10 +6703,76 @@ function buildExtraLines(){
   }
   previewRun();
 }
+function editRunLines(){
+  const s=extraSession;
+  const box=byId("extra-lines");
+  box.replaceChildren();
+  for(const line of s.lines){
+    const original=s.original.lines.find(l=>l.id===line.id);
+    const wrap=element("fieldset",null,"cost-row");
+    wrap.append(element("legend",line.label||line.category));
+    if(["material","packaging"].includes(line.category)){
+      const picker=element("select");
+      const label=element("label","Material");
+      if(original)picker.add(new Option((original.label||"Cost only")+" · original rate",""));
+      else picker.add(new Option("Choose a material",""));
+      for(const m of workspace.materials){
+        if(original?.material&&(m.unit!==original.material.unit||
+           (original.rule&&!fitsSlot({slot:original.rule,material:original.material},m))))continue;
+        if(m.id!==original?.material?.id)picker.add(new Option(materialOptionLabel(m)+" · "+m.stock+" on hand",m.id));
+      }
+      if(line.material&&line.material.id!==original?.material?.id)picker.value=line.material.id;
+      picker.onchange=()=>{
+        const item=workspace.materials.find(m=>m.id===picker.value);
+        if(item)Object.assign(line,materialChoice(item));
+        else if(original)Object.assign(line,{material:original.material,label:original.label,rate:original.rate});
+        else {delete line.material;line.label="New material";line.rate={cents:0,units:1};}
+        editRunLines();
+      };
+      label.append(picker);
+      wrap.append(label);
+      if(line.material)wrap.append(element("small",formatMoney(line.rate.cents)+" / "+line.rate.units+" "+line.material.unit,"hint"));
+    }
+    const label=element("label","Total used ("+extraUnit(line)+")");
+    const amount=element("input");
+    Object.assign(amount,{type:"number",min:0,step:"any",required:true,value:line.usage});
+    amount.oninput=()=>{
+      line.usage=normalizeDecimal(amount.value);
+      if(extraCount.validity.valid&&amount.value)s.basis.set(line.id,{usage:line.usage,quantity:extraCount.valueAsNumber});
+      previewRun();
+    };
+    label.append(amount);
+    wrap.append(label,action("Remove line",()=>{s.lines=s.lines.filter(l=>l!==line);editRunLines();}));
+    box.append(wrap);
+  }
+  box.append(action("Add material",()=>{
+    const id=crypto.randomUUID();
+    s.lines.push({id,category:"material",scope:"order",label:"New material",usage:"1",rate:{cents:0,units:1}});
+    s.basis.set(id,{usage:"1",quantity:extraCount.valueAsNumber||1});
+    editRunLines();
+  }));
+  previewRun();
+}
+
+function resizeEdit(){
+  const s=extraSession;
+  if(extraCount.validity.valid){
+    const qty=extraCount.valueAsNumber;
+    for(const line of s.lines){
+      const basis=s.basis.get(line.id);
+      if(!line.fixed)line.usage=qty===basis.quantity?basis.usage:
+        (Number(basis.usage)*qty/basis.quantity).toFixed(9).replace(/\.?0+$/,"");
+      if(qty!==s.original.quantity)delete line.itemCount;
+    }
+    editRunLines();
+  }else previewRun();
+}
+
 function runEntry(){
   const s=extraSession;
   if(s.data!==workspace)throw Error("Stock or jobs changed. Close and reopen production to review current quantities.");
-  return {id:s.id,product:s.product,quantity:extraCount.valueAsNumber,lines:s.lines,at:new Date().toISOString(),
+  if(s.original&&s.lines.some(l=>!l.material&&!s.original.lines.some(old=>old.id===l.id)))throw Error("Choose a library material for the new line.");
+  return {id:s.id,product:s.product,quantity:extraCount.valueAsNumber,lines:s.lines.map(({edited,...line})=>line),at:new Date().toISOString(),
     reason:byId("extra-reason").value,note:byId("extra-note").value.trim()};
 }
 function previewRun(){
@@ -6493,10 +6784,14 @@ function previewRun(){
   byId("extra-error").textContent=extraSession.error;
   if(extraSession.error||!extraSession.product||!extraCount.validity.valid)return;
   try{
-    const {cost,stock}=previewExtra(workspace,runEntry(),extraJob.value);
-    box.append(element("strong","Production cost · "+formatMoney(cost.productionCents)));
-    for(const s of stock)box.append(element("p",s.name+" · use "+s.amount+" "+s.unit+" · on hand "+s.before+" → "+s.after,s.warning?"loss":"hint"));
-    if(!stock.length)box.append(element("p","No stock will be deducted.","hint"));
+    const original=extraSession.original;
+    const {cost,stock}=original?previewEdit(workspace,original,runEntry()):previewExtra(workspace,runEntry(),extraJob.value);
+    box.append(element("strong","Production cost · "+(original?formatMoney(original.cost)+" → ":"")+formatMoney(cost.productionCents)));
+    for(const s of stock)box.append(element("p",s.name+(s.kind==="receive"?" · return ":" · use ")+s.amount+" "+s.unit+" · on hand "+s.before+" → "+s.after,s.warning?"loss":"hint"));
+    if(original&&extraJob.value){
+      box.append(element("p","Change in job cost · "+signedMoney(cost.productionCents-original.cost),"hint"));
+    }
+    if(!stock.length)box.append(element("p",original?"Stock unchanged.":"No stock will be deducted.","hint"));
     byId("extra-warning").hidden=!stock.some(s=>s.warning);
     byId("extra-save").disabled=false;
   }catch(error){byId("extra-error").textContent=error.message;}
@@ -6504,7 +6799,8 @@ function previewRun(){
 byId("extra-open").onclick=()=>openExtra();
 byId("extra-add").onclick=()=>openExtra(quoteUsageId);
 byId("extra-cancel").onclick=()=>extraDialog.close();
-extraSource.onchange=extraCount.oninput=buildExtraLines;
+extraSource.onchange=buildExtraLines;
+extraCount.oninput=()=>extraSession.original?resizeEdit():updateRunLines();
 extraJob.onchange=previewRun;
 extraDialog.oncancel=e=>{if(extraSession.busy)e.preventDefault();};
 extraForm.onsubmit=async e=>{
@@ -6515,9 +6811,10 @@ extraForm.onsubmit=async e=>{
   const fields=[...extraForm.elements].filter(f=>!f.disabled);
   try{
     const entry=runEntry();
-    const next=saveExtra(workspace,entry,extraJob.value,byId("extra-confirm").checked);
+    const confirmed=byId("extra-confirm").checked;
+    const next=session.original?saveEdit(workspace,session.original,entry,confirmed):saveExtra(workspace,entry,extraJob.value,confirmed);
     fields.forEach(f=>f.disabled=true);
-    await persist(next,"Production recorded. Customer total unchanged.");
+    await persist(next,session.original?"Production updated. Customer total unchanged.":"Production recorded. Customer total unchanged.");
     extraDialog.close();
     if(byId("quote-usage-dialog").open){
       renderExtras(workspace.quotes.find(q=>q.id===quoteUsageId));

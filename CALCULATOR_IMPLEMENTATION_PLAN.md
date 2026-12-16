@@ -220,6 +220,7 @@ Phase 24 is verified. Phases 25–29 cover bookkeeping. The previous roadmap con
 | 27. Expense automation | Local checks passed | Rules, receipts, splits and personal spending. |
 | 28. Reconciliation | Local checks passed | Statement close, reporting and evidence exports. |
 | 28.5. Unquoted production | Verified | Record complimentary items and standalone usage, deduct stock and include linked costs in actuals. |
+| 28.6. Configurable recipes | Verified | Choose compatible materials, split runs and substitute before posting job actuals. |
 | 29. Marketplace payouts | Planned | Batch settlements and integration assessment. |
 | 30. Customer portal | Planned | Share a specific quote revision and collect a decision online. |
 | 31. Analytics and forecasting | Planned | Use actual sales, costs and capacity to improve the monthly plan. |
@@ -313,6 +314,22 @@ Verified locally on December 16, 2026. All 84 Node tests and 44 browser scenario
 - Include linked runs in actual production cost, labor, machine use and profitability. Allocate supplemental cost by sales value for multi-item orders, using unit counts for zero-value orders. Keep customer documents and repeat recipes unchanged.
 - Standalone runs have no job or automatic cash transaction. Undo production is available in the library history and job actuals. Confirming posts compensating stock movements and removes the run from job economics. History retains the original run and reversal timestamp. Missing materials or unverifiable movements block the entire reversal.
 - Undo verification on December 16, 2026 covered cancellation, repeat attempts, later movements, unit changes, leather ranges, labor, payments and reload persistence.
+
+## Phase 28.6 · Configurable recipes
+
+Verified locally on December 16, 2026. All 91 Node tests and 45 browser scenarios passed, including SLOTS. Combined coverage was 90.35%.
+
+- Enable choices per library line from the recipe editor. Save a default and restrict replacements by type and unit, with optional leather weight bounds. Existing recipes stay fixed until enabled.
+- Use the same picker for quotes, additional order products, actuals and unquoted runs. Split counts across materials while retaining a single recipe, including fixed labor and hardware.
+- Allocate material totals proportionally to finished quantities with cumulative rounding. Use individual rates for costs, inventory holds, deductions, internal details and CSV output.
+- Keep job substitutions separate from quoted selections. Lock material changes after stock posting. Keep unquoted reversal history by material.
+- Limitations include same-unit selection and proportional allocation of actual usage within a job line. Use separate lines for components with different dimensions.
+
+### Production corrections
+
+Verified locally on December 16, 2026 with 94 Node tests and 45 browser scenarios passing. Combined coverage was 87.75%.
+
+Edit active standalone and job-linked runs in place. Preserve the original job, production date and customer terms. Preview cost and stock differences before saving. Track corrections in stock history, refresh job profitability and undo only the latest net consumption. Review scaled totals for older runs without fixed-cost metadata.
 
 ## Phase 29 · Marketplace payouts and future integrations
 

@@ -68,6 +68,50 @@ export function calculateCutArea({ length, width, pieces, dimensionUnit }, mater
   return area.toFixed(9).replace(/0+$/, "").replace(/\.$/, "");
 }
 
+export function fitsSlot(row,material){
+  const slot=row.slot;
+  if(!slot||!material?.id||material.type!==slot.type||material.unit!==row.material?.unit)return false;
+  return (slot.min==null||Number(material.weight)>=slot.min)&&(slot.max==null||Number(material.weight)>0&&Number(material.weight)<=slot.max);
+}
+
+export function materialParts(lines){
+  return lines.flatMap(line=>line.parts??[line]);
+}
+
+// Split the total, including any batch waste, by finished item count. Round cumulative
+// quantities to nine decimal places so the parts always add back to the original.
+function allocateLine(line,quantity){
+  const {slot,mix=[]}=line;
+  if(!slot&&!mix.length)return line;
+  if(!slot?.type||!["material","packaging"].includes(line.category)||!Array.isArray(mix)||
+    [slot.min,slot.max].some(n=>n!=null&&(slot.type!=="leather"||!Number.isInteger(n*2)||n<1||n>16))||
+    (slot.min??1)>(slot.max??16))throw new RangeError("Check the material type and leather weight range (1–16 oz).");
+  const ids=new Set();
+  const total=integer(quantity,"Items for material selection",1);
+  let rest=total;
+  for(const part of mix)rest-=integer(part.quantity,"Items per material",1);
+  if(rest<1n)throw new RangeError("Leave at least one item for the first material or remove a split.");
+  const [usage,scale]=decimal(line.totalUsage,"Material amount");
+  let count=0n,used=0n;
+  const parts=[{material:line.material,label:line.label,rate:line.rate,quantity:Number(rest)},...mix].map(part=>{
+    if(!fitsSlot(line,part.material))throw new RangeError("Choose a matching material type, unit and leather weight.");
+    if(ids.has(part.material.id))throw new RangeError("Choose each material only once per split.");
+    ids.add(part.material.id);
+    count+=BigInt(part.quantity);
+    const end=round(usage*1000000000n*count,scale*total);
+    const share=end-used;
+    used=end;
+    const [units,unitScale]=decimal(part.rate.units,"Rate quantity");
+    if(!units)throw new RangeError("Rate quantity must be positive");
+    const amount=round(share*integer(part.rate.cents,"Rate cost")*unitScale,units*1000000000n);
+    const value=decimalQuantity(share,1000000000n);
+    return {id:line.id,category:line.category,scope:"order",orderItemId:line.orderItemId,material:part.material,
+      itemCount:part.quantity,label:part.label,rate:part.rate,count:1,usage:value,totalUsage:value,amountCents:cents(amount),minutes:0};
+  });
+  if(!mix.length)return line;
+  return {...line,parts,amountCents:cents(parts.reduce((n,p)=>n+BigInt(p.amountCents),0n))};
+}
+
 export function calculateQuote({ items, quantity, batch, recipe, priceCents, setupCents = 0,
   discountCents = 0, shippingCents = 0, shippingChargeCents = 0, feeBasisPoints = 0, fixedFeeCents = 0 }) {
   const sellable = integer(quantity, "Quote quantity", 1);
@@ -90,6 +134,7 @@ export function calculateQuote({ items, quantity, batch, recipe, priceCents, set
   const fixedFee = integer(fixedFeeCents, "Fixed fee");
   if (feeRate > 10000n) throw new RangeError("Fee cannot exceed 100%");
 
+  const itemCounts=new Map((items??[]).map(i=>[i.id,i.quantity]));
   const ids = new Set();
   const lines = recipe.map(row => {
     if (!row.id || ids.has(row.id)) throw new RangeError("Recipe rows require unique IDs");
@@ -102,8 +147,9 @@ export function calculateQuote({ items, quantity, batch, recipe, priceCents, set
     if (rateUnits === 0n) throw new RangeError("Rate quantity must be positive");
     const rateCents = integer(row.rate.cents, "Rate cost");
     const amount = round(usage * count * rateCents * rateScale, usageScale * rateUnits);
-    return { ...row, count: cents(count), amountCents: cents(amount), totalUsage: decimalQuantity(usage * count, usageScale),
-      minutes: ["machine", "labor", "ownerLabor"].includes(row.category) ? Number(usage * count) / Number(usageScale) : 0 };
+    if(row.parts!==undefined)throw new RangeError("Unexpected material breakdown.");
+    return allocateLine({ ...row, count: cents(count), amountCents: cents(amount), totalUsage: decimalQuantity(usage * count, usageScale),
+      minutes: ["machine", "labor", "ownerLabor"].includes(row.category) ? Number(usage * count) / Number(usageScale) : 0 },itemCounts.get(row.orderItemId)??quantity);
   });
 
   const production = lines.reduce((total, line) => total + BigInt(line.amountCents), 0n);
@@ -169,11 +215,15 @@ export function advanceQuoteWorkflow(quote, next, date = new Date().toISOString(
   throw new RangeError("This quote cannot move to that status.");
 }
 
-export function calculateActualJob(input, amounts) {
+export function calculateActualJob(input, amounts, selections={}) {
   const estimated = calculateQuote(input);
   const actual = calculateQuote({ ...input, recipe: input.recipe.map(row => {
     if (!Object.hasOwn(amounts, row.id)) throw new RangeError("Enter an actual quantity for every cost line.");
-    return { ...row, scope: "order", usage: amounts[row.id] };
+    const choice=Object.hasOwn(selections,row.id)?selections[row.id]:null;
+    if(choice&&!row.slot)throw new RangeError("Only configurable materials can be substituted.");
+    const selected=choice?{material:choice.material,label:choice.label,rate:choice.rate,mix:choice.mix??[]}:{};
+    if(choice&&choice.material?.unit!==row.material.unit)throw new RangeError("Use the original material unit.");
+    return { ...row,...selected, scope: "order", usage: amounts[row.id] };
   }) });
   return { estimated, actual, costDifferenceCents: actual.productionCents - estimated.productionCents };
 }
@@ -184,7 +234,7 @@ export function applyActualsToRecipe(template, job, amounts) {
   let changed = 0;
   const recipe = template.recipe.map(row => {
     const line = jobLines.get(row.id);
-    if (!line || row.scope !== line.scope || row.category !== line.category ||
+    if (!line || line.mix?.length || row.scope !== line.scope || row.category !== line.category ||
         row.material?.id !== line.material?.id || row.material?.unit !== line.material?.unit || !line.count) return row;
     const [total, scale] = decimal(amounts[row.id], "Actual quantity");
     const usage = decimalQuantity(round(total * 1000000000n, scale * BigInt(line.count)), 1000000000n);
@@ -200,7 +250,7 @@ export function applyActualsToRecipe(template, job, amounts) {
 // Job economics use the agreed order value. Cash collection is tracked separately.
 export function jobEconomics(job, recorded=job.actualJob) {
   const {input}=job;
-  const {estimated,actual}=calculateActualJob(input,recorded.amounts);
+  const {estimated,actual}=calculateActualJob(input,recorded.amounts,recorded.selections);
   // Supplemental runs are already deducted. Only include them in economic results.
   const extraLines=(job.unquoted??[]).filter(entry=>!entry.undoneAt).flatMap(entry=>
     calculateQuote({quantity:1,batch:{started:1,sellable:1},priceCents:0,recipe:entry.lines}).lines.map(line=>({
@@ -233,13 +283,20 @@ export function jobEconomics(job, recorded=job.actualJob) {
   const materials=q=>sum(q,["material","packaging"],"amountCents");
   const minutes=q=>sum(q,["labor","ownerLabor"],"minutes");
   const machine=q=>sum(q,["machine"],"minutes");
-  const differences=actual.lines.map((line,i)=>({
-    label:line.label||line.category, category:line.category,
-    unit:line.material?.unit||(["labor","ownerLabor","machine"].includes(line.category)?"min":"units"),
-    quoted:estimated.lines[i]?.totalUsage??"0",used:line.totalUsage,
-    delta:Number(line.totalUsage)-Number(estimated.lines[i]?.totalUsage??0),
-    cost:line.amountCents-(estimated.lines[i]?.amountCents??0)
-  })).filter(row=>row.delta!==0);
+  const differences=actual.lines.flatMap((group,i)=>{
+    const before=estimated.lines[i]?materialParts([estimated.lines[i]]):[];
+    const after=materialParts([group]);
+    const ids=new Set([...before,...after].map(l=>l.material?.id));
+    return [...ids].map(id=>{
+      const old=before.find(l=>l.material?.id===id);
+      const current=after.find(l=>l.material?.id===id);
+      const line=current??old;
+      const quoted=old?.totalUsage??"0",used=current?.totalUsage??"0";
+      return {label:line.label||line.category,category:line.category,
+        unit:line.material?.unit||(["labor","ownerLabor","machine"].includes(line.category)?"min":"units"),
+        quoted,used,delta:Number(used)-Number(quoted),cost:(current?.amountCents??0)-(old?.amountCents??0)};
+    });
+  }).filter(row=>row.delta!==0||row.cost!==0);
   return {job,estimated,actual,extraCost,revenue,profit,shipping,fees,tax,
     shippingSource:recorded.shippingCents==null?"quoted":"recorded",
     feeSource:recorded.feeCents!=null?"recorded":paidFeesKnown?"payments":"estimated",

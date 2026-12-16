@@ -79,4 +79,10 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 
 | Scenario | Steps | Required outcome |
 |---|---|---|
-| EXTRA | Add two complimentary keychains to an accepted job, post job usage, reload and record standalone waste. Cancel undo, then reverse waste and the linked run. | Stock moves from 20 to 18 to 17 to 16.5. Cancel leaves stock unchanged. Undo restores 17 then 19, retaining the original job deduction. Both runs show Undone after reload. Original quote stays unchanged and waste costs $0.50. |
+| EXTRA | Add two complimentary keychains to an accepted job, post job usage, reload and record standalone waste. Replace a waste line, cancel undo, undo waste, cancel a job correction, edit two items to three and undo the job run. | Stock moves from 20 to 18 to 17 to 16.5. Cancel leaves stock unchanged. Undo restores 17, the edit deducts one to 16, then undo restores 19, retaining the original job deduction. Both runs show Undone after reload. Original quote stays unchanged and waste costs $0.50. |
+
+### Phase 28.6 · Configurable recipes
+
+| Scenario | Steps | Required outcome |
+|---|---|---|
+| SLOTS | Save a 3–4 oz recipe. Quote five units with two olive, use only olive at completion, then record a mixed run, change red to olive, reject excess usage, save, reload and undo. | Heavy leather is excluded, the mixed cost is $7, both colors appear in reservations, the correction returns 0.3 red and consumes 0.3 more olive, and undo preserves prior usage. |
