@@ -91,3 +91,7 @@ The browser fixture uses 0.1 sq ft per keychain. Three red at $10/sq ft plus two
 ### Editing production
 
 Run `node --test unquoted.test.mjs` and `node qa/run.mjs "EXTRA|SLOTS"`. Verify that repeated edits apply net changes, maintain job payments and actuals, reject stale or undone runs, and still permit reversal after backup restore. Browser coverage includes standalone and job history, cancellation, replacing lines, changing quantities, changing material, blocking excessive usage and undo after reload.
+
+### Automatic price checks
+
+Run `node --test catalog.test.mjs` and `node qa/run.mjs "PRICECHECK|CUT|REPRICE|RATES"`. Verify empty and custom-only recipes, missing materials, shop rate changes, saved costs, explicit review and cancellation, and unit conversions. The price checker also covers linked rates on additional products and split colors.

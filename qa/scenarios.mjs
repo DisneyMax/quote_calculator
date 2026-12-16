@@ -563,6 +563,22 @@ scenario('RATES','Save owner labor and electricity, create a custom machine and 
   await p.selectOption('#machine-rate-form [name=profile]',{label:'Test press'});
   assert.equal(+await p.inputValue('#machine-rate-form [name=watts]'),500);
   assert.equal(+await p.inputValue('#shop-rates-form [name=owner]'),25);
+  await nav(p,'quote');
+  await p.selectOption('#pick-material','shop-owner-labor');
+  await p.click('#add-material');
+  await contains(p,'#price-status','All rates are up to date');
+  await nav(p,'shop-rates');
+  await fill(p,'shop-rates-form',{owner:30});
+  await button(p,'Save shop rates');
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).shopRates.ownerRateCents===3000);
+  await nav(p,'quote');
+  await contains(p,'#price-status','1 price change available');
+  await p.click('#refresh-rates');
+  await contains(p,'#quote-review-content','25.00 per hour');
+  await contains(p,'#quote-review-content','30.00 per hour');
+  await p.click('#apply-quote-review');
+  await contains(p,'#price-status','All rates are up to date');
+  assert.equal(+await p.inputValue('#recipe [data-field=rateCost]'),30);
 });
 scenario('LEDGER','Enter a paid expense with evidence. Filter it, reconcile the month and export register and category totals.',async p=>{
   await nav(p,'bookkeeping');
@@ -1477,4 +1493,86 @@ scenario('SLOTS','Split leather on a quote, substitute at completion and undo a 
   await p.click('#undo-run-save');
   await p.waitForSelector('#undo-run',{state:'hidden'});
   assert.deepEqual(await stock(),{Red:'8',Olive:'7.5',Heavy:'8'});
+});
+
+scenario('PRICECHECK','Show automatic price status, preserve saved rates and review updates and missing links.',async p=>{
+  await nav(p,'quote');
+  assert.ok(await p.isDisabled('#refresh-rates'));
+  await p.click('#add-row');
+  assert.ok(await p.isDisabled('#refresh-rates'));
+  await p.click('#recipe .remove');
+  await material(p);
+  await nav(p,'quote');
+  await p.fill('#product','Keychain');
+  await p.fill('#price','60');
+  await p.selectOption('#pick-material',{index:1});
+  await p.click('#add-material');
+  await contains(p,'#price-status','All rates are up to date');
+  await p.click('#refresh-rates');
+  assert.ok(await p.isHidden('#apply-quote-review'));
+  await p.click('#quote-review-dialog [value=cancel]');
+  await p.click('#save-product-recipe');
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).products.length);
+  await nav(p,'materials');
+  await action(p,'#materials','Edit material');
+  await fill(p,'material-form',{cost:54});
+  await p.click('#material-submit');
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).materials[0].cost===5400);
+  await nav(p,'quote');
+  await contains(p,'#price-status','1 price change available');
+  await p.selectOption('#pick-product',{index:1});
+  await p.click('#start-product-quote');
+  await contains(p,'#price-status','1 price change available');
+  const cost=async()=>Number(await p.inputValue('#recipe [data-field=rateCost]'));
+  assert.equal(await cost(),42);
+  await p.click('#refresh-rates');
+  await contains(p,'#quote-review-content','54.00');
+  await p.click('#quote-review-dialog [value=cancel]');
+  assert.equal(await cost(),42);
+  await p.click('#refresh-rates');
+  await p.click('#apply-quote-review');
+  await contains(p,'#price-status','All rates are up to date');
+  assert.equal(await cost(),54);
+  assert.equal((await state(p)).products[0].input.recipe[0].rate.cents,4200);
+  assert.equal(+await p.inputValue('#price'),60);
+  await nav(p,'materials');
+  await action(p,'#materials','Delete material');
+  await p.click('#confirm-delete-material');
+  await p.waitForFunction(()=>!JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).materials.length);
+  await nav(p,'quote');
+  await contains(p,'#price-status','1 material missing from library');
+  await p.click('#refresh-rates');
+  await contains(p,'#quote-review-content','Red hide');
+  assert.ok(await p.isHidden('#apply-quote-review'));
+  await p.click('#quote-review-dialog [value=cancel]');
+  await p.click('#recipe .remove');
+  assert.ok(await p.isDisabled('#refresh-rates'));
+  assert.ok(await p.isHidden('#price-status'));
+},375);
+
+scenario('BOOKALIGN','Keep bookkeeping actions aligned for short and wrapping product names.',async p=>{
+  for(const name of ['Tag','Destination Canada luggage tags with personalization and matching keychains for the traveling team']){
+    await nav(p,'quote');
+    await p.click('#new-quote');
+    await p.fill('#product',name);
+    await p.fill('#price','100');
+    await p.click('#finalize-quote');
+    for(const label of ['Mark accepted','Mark completed'])await action(p,'#saved-quotes',label);
+    await p.waitForFunction(name=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).quotes.some(q=>q.input.product===name&&q.completedAt),name);
+  }
+  for(const [path,selector] of [['today','#today-list [data-task=review]'],['bookkeeping','#book-rows .record']]){
+    await nav(p,path);
+    for(const width of [1104,860,375]){
+      await p.setViewportSize({width,height:900});
+      const rows=await p.locator(selector).filter({hasText:'Check unpaid job'}).evaluateAll(rows=>rows.map(row=>{
+        const details=row.querySelector('.record-identity').getBoundingClientRect();
+        const buttons=[...row.querySelector('.actions').children].map(b=>b.getBoundingClientRect());
+        return {positions:buttons.map(b=>[b.x,b.y-buttons[0].y]),top:buttons[0].y-details.y,
+          stacked:buttons[0].y>=details.bottom,inside:buttons.every(b=>b.left>=0&&b.right<=innerWidth)};
+      }));
+      assert.equal(rows.length,2,path);
+      assert.deepEqual(rows[0].positions,rows[1].positions);
+      assert.ok(rows.every(r=>r.inside&&(width>840?r.top===0:r.stacked)));
+    }
+  }
 });

@@ -162,10 +162,10 @@
             <label>Search materials and rates<input id="quote-material-search" type="search" aria-controls="pick-material"></label>
             <label>Material or shop rate<select id="pick-material"><option value="">Select a material or shop rate</option></select></label>
             <button type="button" id="add-material" disabled>Add cost</button>
-            <button type="button" id="refresh-rates">Review current rates</button>
+            <button type="button" id="refresh-rates" disabled aria-describedby="price-status">Check for price changes</button>
           </div>
           <p class="hint recipe-hint" id="cost-scope-hint"></p>
-          <p id="quote-unit-review" class="hint" role="status" hidden></p>
+          <p id="price-status" class="price-status" role="status" aria-live="polite" hidden></p>
           <p class="hint recipe-hint">Use matching units for the amount used and the rate. For example, an hourly rate covers 60 minutes.</p>
           <div id="recipe"></div>
           <details id="quote-stock" class="quote-options" hidden>
@@ -415,7 +415,7 @@
     </section>
     <section id="rates-view" class="panel" hidden aria-labelledby="rates-heading">
       <h1 id="rates-heading">Shop rates</h1>
-      <p class="hint">New quote lines and newly loaded recipes use current rates. Review rate changes before applying them to a draft. Ready-to-send and issued quotes keep their saved rates unless you explicitly edit a ready-to-send quote.</p>
+      <p class="hint">New lines use current rates. Loading a saved recipe checks for changes automatically. Choose Check for price changes to review and apply updates to the open quote. Ready-to-send and issued quotes keep their saved rates unless you explicitly edit a ready-to-send quote.</p>
       <form id="shop-rates-form">
         <div class="fields">
           <label>Owner labor ($/hour)<input name="owner" type="number" min="0" step="0.01" placeholder="Set your hourly rate"></label>

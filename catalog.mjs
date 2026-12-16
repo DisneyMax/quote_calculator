@@ -1,4 +1,5 @@
-import {calculateQuote, solvePrice} from "./quote.mjs";
+import {canonicalStockUnit,convertStockQuantity} from "./inventory.mjs";
+import {calculateQuote, solvePrice, fitsSlot} from "./quote.mjs";
 
 export function productInput(product,variantId){
   const input=product.input;
@@ -104,4 +105,72 @@ export function catalogEstimate(saved,current,capacity={}){
     current.fixedFeeCents,current.shippingCents,current.shippingChargeCents,current.setupCents,current.discountCents,
     current.recipe.map(r=>[r.id,r.material?.id,r.usage,r.scope,r.rate.cents,r.rate.units])]);
   return {old,quote,labor,machine,weekly,changes,suggested,signature};
+}
+
+// Inspect saved rates without mutating the editor. A split must keep one common unit.
+export function reviewPrices(recipes,{materials,materialChoice,shopRateCost,final=false}){
+  const library=new Map(materials.map(m=>[m.id,m]));
+  const missing=new Map(),warnings=new Set(),changes=[],checked=new Set();
+  function compare(old,next,label,usage){
+    const converted=canonicalStockUnit(old.material?.unit)!==canonicalStockUnit(next.material?.unit);
+    if(!converted&&old.rate.cents===next.rate.cents&&Number(old.rate.units)===Number(next.rate.units))return old;
+    changes.push({label,old,next,usage:converted?usage:null});
+    return {...old,...next};
+  }
+  function inspect(row){
+    const rateId=row.shopRate?.id??row.preset;
+    if(rateId){
+      checked.add("rate:"+rateId);
+      const next=shopRateCost(rateId,row);
+      if(!next){
+        missing.set("rate:"+rateId,{label:row.label||rateId,kind:"shop rate"});
+        return row;
+      }
+      const updated=compare(row,next,row.label||next.label);
+      if(updated!==row)delete updated.preset;
+      return updated;
+    }
+    if(!row.material?.id)return row;
+    const parts=[row,...(row.mix??[])];
+    const sources=parts.map(part=>{
+      const key="material:"+part.material.id;
+      checked.add(key);
+      const item=library.get(part.material.id);
+      if(!item)missing.set(key,{label:part.label||part.material.name,kind:"material"});
+      return item;
+    });
+    const unit=canonicalStockUnit(row.material.unit);
+    const units=sources.map(m=>m?canonicalStockUnit(m.unit):unit);
+    let usage=row.usage;
+    if(units.some(u=>u!==unit)){
+      try{
+        if(final)throw Error("Create a draft to convert finalized quote units.");
+        if(new Set(units).size!==1)throw Error("Split materials must share one unit. Review the selected materials.");
+        usage=convertStockQuantity(row.usage,unit,units[0],9);
+      }catch(e){
+        warnings.add(row.label+" · "+e.message);
+        return row;
+      }
+    }
+    if(row.slot&&sources.some(m=>m&&!fitsSlot({...row,material:{unit:units[0]}},m))){
+      warnings.add(row.label+" · Check the selected materials against the recipe type and weight limits.");
+      return row;
+    }
+    const updated=parts.map((part,i)=>sources[i]?compare(part,materialChoice(sources[i]),part.label,[row.usage,usage]):part);
+    return {...updated[0],usage,...(row.mix?{mix:updated.slice(1)}:{})};
+  }
+  const proposed=recipes.map(lines=>lines.map(inspect));
+  const messages=[];
+  for(const kind of ["material","shop rate"]){
+    const count=[...missing.values()].filter(m=>m.kind===kind).length;
+    if(count)messages.push(count+" "+kind+(count===1?"":"s")+" missing from "+(kind==="material"?"library":"Shop rates"));
+  }
+  if(warnings.size)messages.push(warnings.size+(warnings.size===1?" line needs review":" lines need review"));
+  const prices=changes.filter(c=>!c.usage).length;
+  const units=changes.length-prices;
+  if(prices)messages.push(prices+(prices===1?" price change available":" price changes available"));
+  if(units)messages.push(units+(units===1?" unit change available":" unit changes available"));
+  const status=messages.length?messages.join(" · "):checked.size?"All rates are up to date":"";
+  const state=missing.size||warnings.size?"issue":changes.length?"changed":checked.size?"current":"empty";
+  return {proposed,changes,missing:[...missing.values()],warnings:[...warnings],status,state,count:checked.size};
 }

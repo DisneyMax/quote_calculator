@@ -14,7 +14,7 @@ The December 15 implementation brief adds storage safety, scheduling, bookkeepin
 
 1. **Implemented.** Workspace versioning, validation of record collections, and persistence live in a testable module. All calculator writes use the existing browser storage key, a revision, and an exclusive Web Lock around read, compare, and write.
 2. **Implemented.** Backup previews distinguish additions, identical records, and conflicts. Reviewed replacements are available for recipes, plans, and customers. Quotes and materials preserve existing payment and stock history. The conflict dialog can reapply edits to records that did not change. For overlapping edits it keeps the current form open and offers to open the latest workspace in another tab for manual re-entry.
-3. **Implemented.** Compatible unit changes preview purchase quantities, stock ranges, and low-stock thresholds before saving. Purchase cost, historical movement units, and finalized quote snapshots are preserved. Linked drafts and recipes can preview and apply unit conversions through Review current rates.
+3. **Implemented.** Compatible unit changes preview purchase quantities, stock ranges, and low-stock thresholds before saving. Purchase cost, historical movement units, and finalized quote snapshots are preserved. Linked drafts and recipes can preview and apply unit conversions through Check for price changes.
 
 On December 15, six automated tests passed. Isolated Edge checks verified a stale payment cannot overwrite a new one, a stale draft can reapply after an unrelated payment, and clean Saved work refreshes. A legacy restore preserved the order ID and its $150 balance, while a reviewed customer update preserved the conflicting payment record. Converting 4 sq ft to 576 sq in preserved purchase cost, stock history, and the finalized quote snapshot. A linked draft converted only after explicit review. Phase 2 adds a regression for conflicting schedule writes.
 
@@ -330,6 +330,10 @@ Verified locally on December 16, 2026. All 91 Node tests and 45 browser scenario
 Verified locally on December 16, 2026 with 94 Node tests and 45 browser scenarios passing. Combined coverage was 87.75%.
 
 Edit active standalone and job-linked runs in place. Preserve the original job, production date and customer terms. Preview cost and stock differences before saving. Track corrections in stock history, refresh job profitability and undo only the latest net consumption. Review scaled totals for older runs without fixed-cost metadata.
+
+### Automatic recipe price checks
+
+Verified locally on December 16, 2026 with 97 Node tests and 46 browser scenarios passing. The recipe editor checks linked materials and shop rates on load and after edits. It distinguishes current, changed and missing rates and previews the cost and profit impact before applying changes. The selling price remains unchanged.
 
 ## Phase 29 · Marketplace payouts and future integrations
 
