@@ -325,6 +325,12 @@ Verified locally on December 16, 2026. All 91 Node tests and 45 browser scenario
 - Keep job substitutions separate from quoted selections. Lock material changes after stock posting. Keep unquoted reversal history by material.
 - Limitations include same-unit selection and proportional allocation of actual usage within a job line. Use separate lines for components with different dimensions.
 
+### Production corrections
+
+Verified locally on December 16, 2026 with 94 Node tests and 45 browser scenarios passing. Combined coverage was 87.75%.
+
+Edit active standalone and job-linked runs in place. Preserve the original job, production date and customer terms. Preview cost and stock differences before saving. Track corrections in stock history, refresh job profitability and undo only the latest net consumption. Review scaled totals for older runs without fixed-cost metadata.
+
 ## Phase 29 · Marketplace payouts and future integrations
 
 **Planned only.** Reconcile payout batches from Etsy, Shopify, Stripe and PayPal against orders, refunds, fees, tracked tax and net deposits. Verify multiple orders per payout, reversals and duplicate files. Evaluate live bank connections only after validating CSV reconciliation. Evaluate optional image OCR, subscription reminders and a dedicated equipment register.

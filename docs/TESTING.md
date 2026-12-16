@@ -87,3 +87,7 @@ The EXTRA browser scenario also checks cancellation, confirmed reversals from bo
 Run `node --test configurable.test.mjs` for compatibility, split counts, batch waste, rounding, reservations, actual costs, multi-product orders and variants. Run `node qa/run.mjs SLOTS` to import three leather weights, configure a recipe, check the picker at 375 px, price a mixed order, inspect reservations, change actual stock usage, reload, and post and undo a mixed standalone run.
 
 The browser fixture uses 0.1 sq ft per keychain. Three red at $10/sq ft plus two olive at $20/sq ft cost $7. Switching production to five olive consumes 0.5 sq ft of olive. The original quoted split remains saved. A later standalone run and reversal must return both stocks to their post-order balances.
+
+### Editing production
+
+Run `node --test unquoted.test.mjs` and `node qa/run.mjs "EXTRA|SLOTS"`. Verify that repeated edits apply net changes, maintain job payments and actuals, reject stale or undone runs, and still permit reversal after backup restore. Browser coverage includes standalone and job history, cancellation, replacing lines, changing quantities, changing material, blocking excessive usage and undo after reload.

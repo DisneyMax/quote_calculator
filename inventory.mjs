@@ -300,3 +300,8 @@ export function receivePurchase(order,materials,amounts,date=new Date().toISOStr
   const status=lines.every(l=>remainingOrderQuantity(l)==="0")?"received":"partial";
   return {order:{...order,lines,status},materials:[...library.values()]};
 }
+
+export function stockChange(from,to){
+  const diff=scaled(to)-scaled(from);
+  return {kind:diff>0n?"use":"receive",amount:quantity(diff<0n?-diff:diff)};
+}

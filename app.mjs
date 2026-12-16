@@ -103,8 +103,11 @@ async function persist(next, message) {
     } catch (error) {
       if (!(error instanceof WorkspaceConflict) || byId("workspace-conflict-dialog").open) throw error;
       const latest = store.read();
-      if(extraHistory(next).length>extraHistory(expected.data).length ||
-         extraHistory(next).filter(r=>r.entry.undoneAt).length>extraHistory(expected.data).filter(r=>r.entry.undoneAt).length) throw Error("Stock or reservations may have changed in another tab. Reload and review production again.");
+      const previousRuns=new Map(extraHistory(expected.data).map(({entry})=>[entry.id,entry]));
+      if(extraHistory(next).some(({entry})=>{
+        const previous=previousRuns.get(entry.id);
+        return !previous||previous.revision!==entry.revision||previous.undoneAt!==entry.undoneAt;
+      }))throw Error("Stock or reservations may have changed in another tab. Reload and review production again.");
       if(profile(expected.data).currency!==profile(latest.data).currency) throw Error("The currency changed in another tab. Reload before saving.");
       if(next.bank!==expected.data.bank && (latest.raw!==expected.raw)) throw Error("Bank review changed in another tab. Reload before saving bank activity.");
       const review = reviewWorkspaceChanges(expected.data, next, latest.data);
@@ -6531,7 +6534,7 @@ function leaveSettings(){
   return true;
 }
 
-import {reasons,productionLines,history as extraHistory,validateExtras,previewExtra,saveExtra,undoExtra,checkProductionMerge} from "./unquoted.mjs";
+import {reasons,productionLines,history as extraHistory,validateExtras,previewEdit,saveEdit,previewExtra,saveExtra,undoExtra,checkProductionMerge} from "./unquoted.mjs";
 
 function extraUnit(line){
   return line.material?.unit || (["labor","ownerLabor","machine"].includes(line.category)?"min":"units");
@@ -6559,7 +6562,8 @@ function renderExtras(item){
     for(const l of entry.lines)list.append(element("li",(l.label||l.category)+(l.itemCount?" · "+l.itemCount+" items":"")+" · "+l.usage+" "+extraUnit(l)));
     row.append(list);
     if(entry.undoneAt)row.append(element("p","Undone "+new Date(entry.undoneAt).toLocaleString()+" · excluded from costs","hint"));
-    else row.append(action("Undo production",()=>confirmUndoRun(entry.id)));
+    else row.append(action("Edit production",()=>openExtra(job?.id,entry)),action("Undo production",()=>confirmUndoRun(entry.id)));
+    if(entry.editedAt)row.append(element("p","Last edited "+new Date(entry.editedAt).toLocaleString(),"hint"));
     box.append(row);
   }
 }
@@ -6606,13 +6610,32 @@ const extraSource=byId("extra-source");
 const extraJob=byId("extra-job");
 const extraCount=byId("extra-count");
 let extraSession;
-function openExtra(jobId=""){
+function openExtra(jobId="",original=null){
   extraForm.reset();
   extraSession={data:workspace,id:crypto.randomUUID(),sources:[],lines:[]};
   choices(extraJob,"Standalone · no order",workspace.quotes.filter(q=>["accepted","completed"].includes(quoteWorkflowStage(q))).map(q=>[extraJobName(q),q.id]));
   extraJob.value=jobId;
-  extraJob.disabled=!!jobId;
+  extraJob.disabled=!!jobId||!!original;
+  extraSource.disabled=!!original;
+  extraSource.closest("label").hidden=!!original;
+  byId("extra-heading").textContent=original?"Edit production · "+original.product:"Record unquoted production";
+  byId("extra-save").textContent=original?"Save changes":"Record production";
+  byId("extra-heading").nextElementSibling.textContent=original?
+    "Changing quantity scales recorded totals proportionally, except known fixed costs. Review the amounts, especially batch and setup time. Only differences are posted. Customer prices stay unchanged.":
+    "Saving deducts stock immediately. Linked costs count toward job actuals. Customer prices and documents stay unchanged.";
   byId("extra-reason").replaceChildren(...reasons.map(r=>new Option(r,r)));
+  if(original){
+    if(jobId&&!extraJob.value)extraJob.add(new Option(extraJobName(workspace.quotes.find(q=>q.id===jobId)),jobId,true,true));
+    Object.assign(extraSession,{original,id:original.id,product:original.product,lines:structuredClone(original.lines),
+      basis:new Map(original.lines.map(l=>[l.id,{usage:l.usage,quantity:original.quantity}]))});
+    byId("extra-selections").replaceChildren();
+    byId("extra-note").value=original.note;
+    byId("extra-reason").value=original.reason;
+    extraCount.value=original.quantity;
+    editRunLines();
+    extraDialog.showModal();
+    return;
+  }
   extraSource.replaceChildren(new Option("Choose a recipe or material",""));
   function group(label,entries){
     if(!entries.length)return;
@@ -6680,9 +6703,75 @@ function updateRunLines(keepEdits=false){
   }
   previewRun();
 }
+function editRunLines(){
+  const s=extraSession;
+  const box=byId("extra-lines");
+  box.replaceChildren();
+  for(const line of s.lines){
+    const original=s.original.lines.find(l=>l.id===line.id);
+    const wrap=element("fieldset",null,"cost-row");
+    wrap.append(element("legend",line.label||line.category));
+    if(["material","packaging"].includes(line.category)){
+      const picker=element("select");
+      const label=element("label","Material");
+      if(original)picker.add(new Option((original.label||"Cost only")+" · original rate",""));
+      else picker.add(new Option("Choose a material",""));
+      for(const m of workspace.materials){
+        if(original?.material&&(m.unit!==original.material.unit||
+           (original.rule&&!fitsSlot({slot:original.rule,material:original.material},m))))continue;
+        if(m.id!==original?.material?.id)picker.add(new Option(materialOptionLabel(m)+" · "+m.stock+" on hand",m.id));
+      }
+      if(line.material&&line.material.id!==original?.material?.id)picker.value=line.material.id;
+      picker.onchange=()=>{
+        const item=workspace.materials.find(m=>m.id===picker.value);
+        if(item)Object.assign(line,materialChoice(item));
+        else if(original)Object.assign(line,{material:original.material,label:original.label,rate:original.rate});
+        else {delete line.material;line.label="New material";line.rate={cents:0,units:1};}
+        editRunLines();
+      };
+      label.append(picker);
+      wrap.append(label);
+      if(line.material)wrap.append(element("small",formatMoney(line.rate.cents)+" / "+line.rate.units+" "+line.material.unit,"hint"));
+    }
+    const label=element("label","Total used ("+extraUnit(line)+")");
+    const amount=element("input");
+    Object.assign(amount,{type:"number",min:0,step:"any",required:true,value:line.usage});
+    amount.oninput=()=>{
+      line.usage=normalizeDecimal(amount.value);
+      if(extraCount.validity.valid&&amount.value)s.basis.set(line.id,{usage:line.usage,quantity:extraCount.valueAsNumber});
+      previewRun();
+    };
+    label.append(amount);
+    wrap.append(label,action("Remove line",()=>{s.lines=s.lines.filter(l=>l!==line);editRunLines();}));
+    box.append(wrap);
+  }
+  box.append(action("Add material",()=>{
+    const id=crypto.randomUUID();
+    s.lines.push({id,category:"material",scope:"order",label:"New material",usage:"1",rate:{cents:0,units:1}});
+    s.basis.set(id,{usage:"1",quantity:extraCount.valueAsNumber||1});
+    editRunLines();
+  }));
+  previewRun();
+}
+
+function resizeEdit(){
+  const s=extraSession;
+  if(extraCount.validity.valid){
+    const qty=extraCount.valueAsNumber;
+    for(const line of s.lines){
+      const basis=s.basis.get(line.id);
+      if(!line.fixed)line.usage=qty===basis.quantity?basis.usage:
+        (Number(basis.usage)*qty/basis.quantity).toFixed(9).replace(/\.?0+$/,"");
+      if(qty!==s.original.quantity)delete line.itemCount;
+    }
+    editRunLines();
+  }else previewRun();
+}
+
 function runEntry(){
   const s=extraSession;
   if(s.data!==workspace)throw Error("Stock or jobs changed. Close and reopen production to review current quantities.");
+  if(s.original&&s.lines.some(l=>!l.material&&!s.original.lines.some(old=>old.id===l.id)))throw Error("Choose a library material for the new line.");
   return {id:s.id,product:s.product,quantity:extraCount.valueAsNumber,lines:s.lines.map(({edited,...line})=>line),at:new Date().toISOString(),
     reason:byId("extra-reason").value,note:byId("extra-note").value.trim()};
 }
@@ -6695,10 +6784,14 @@ function previewRun(){
   byId("extra-error").textContent=extraSession.error;
   if(extraSession.error||!extraSession.product||!extraCount.validity.valid)return;
   try{
-    const {cost,stock}=previewExtra(workspace,runEntry(),extraJob.value);
-    box.append(element("strong","Production cost · "+formatMoney(cost.productionCents)));
-    for(const s of stock)box.append(element("p",s.name+" · use "+s.amount+" "+s.unit+" · on hand "+s.before+" → "+s.after,s.warning?"loss":"hint"));
-    if(!stock.length)box.append(element("p","No stock will be deducted.","hint"));
+    const original=extraSession.original;
+    const {cost,stock}=original?previewEdit(workspace,original,runEntry()):previewExtra(workspace,runEntry(),extraJob.value);
+    box.append(element("strong","Production cost · "+(original?formatMoney(original.cost)+" → ":"")+formatMoney(cost.productionCents)));
+    for(const s of stock)box.append(element("p",s.name+(s.kind==="receive"?" · return ":" · use ")+s.amount+" "+s.unit+" · on hand "+s.before+" → "+s.after,s.warning?"loss":"hint"));
+    if(original&&extraJob.value){
+      box.append(element("p","Change in job cost · "+signedMoney(cost.productionCents-original.cost),"hint"));
+    }
+    if(!stock.length)box.append(element("p",original?"Stock unchanged.":"No stock will be deducted.","hint"));
     byId("extra-warning").hidden=!stock.some(s=>s.warning);
     byId("extra-save").disabled=false;
   }catch(error){byId("extra-error").textContent=error.message;}
@@ -6707,7 +6800,7 @@ byId("extra-open").onclick=()=>openExtra();
 byId("extra-add").onclick=()=>openExtra(quoteUsageId);
 byId("extra-cancel").onclick=()=>extraDialog.close();
 extraSource.onchange=buildExtraLines;
-extraCount.oninput=()=>updateRunLines();
+extraCount.oninput=()=>extraSession.original?resizeEdit():updateRunLines();
 extraJob.onchange=previewRun;
 extraDialog.oncancel=e=>{if(extraSession.busy)e.preventDefault();};
 extraForm.onsubmit=async e=>{
@@ -6718,9 +6811,10 @@ extraForm.onsubmit=async e=>{
   const fields=[...extraForm.elements].filter(f=>!f.disabled);
   try{
     const entry=runEntry();
-    const next=saveExtra(workspace,entry,extraJob.value,byId("extra-confirm").checked);
+    const confirmed=byId("extra-confirm").checked;
+    const next=session.original?saveEdit(workspace,session.original,entry,confirmed):saveExtra(workspace,entry,extraJob.value,confirmed);
     fields.forEach(f=>f.disabled=true);
-    await persist(next,"Production recorded. Customer total unchanged.");
+    await persist(next,session.original?"Production updated. Customer total unchanged.":"Production recorded. Customer total unchanged.");
     extraDialog.close();
     if(byId("quote-usage-dialog").open){
       renderExtras(workspace.quotes.find(q=>q.id===quoteUsageId));

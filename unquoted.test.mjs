@@ -114,3 +114,58 @@ test('Undo is atomic with missing or duplicate deductions and supports cost-only
   assert.equal(next.materials[0],ring);
   assert.equal(jobEconomics(next.quotes[0],{amounts:{r:1}}).extraCost,0);
 });
+
+import {previewEdit,saveEdit} from './unquoted.mjs';
+
+test('Revisions preserve later receipts, original dates, payments and actuals, undo only current usage',()=>{
+  const completed={...job,completedAt:at,actualJob:{amounts:{r:1}}};
+  const second={...ring,id:'brass',name:'Brass',stock:'12'};
+  const start=saveExtra({...data,materials:[ring,second],quotes:[completed]},entry,'job');
+  const original=start.quotes[0].unquoted[0];
+  const later={...start,materials:[recordStock(start.materials[0],{kind:'receive',amount:'5'}),second]};
+  const changed={...entry,quantity:3,lines:[{...entry.lines[0],usage:3},{...entry.lines[1],usage:6}]};
+  const next=saveEdit(later,original,changed);
+  assert.equal(next.materials[0].stock,'12');
+  assert.equal(next.materials[0].movements.at(-1).amount,'1');
+  assert.equal(jobEconomics(next.quotes[0]).profit,600);
+  assert.equal(next.quotes[0].actualJob,completed.actualJob);
+  assert.equal(next.quotes[0].payments,completed.payments);
+  assert.equal(next.quotes[0].input,completed.input);
+  assert.throws(()=>saveEdit(next,original,changed),/changed/);
+  const swapped=saveEdit(next,history(next)[0].entry,{...changed,lines:[{...changed.lines[0],material:second}]});
+  assert.deepEqual(swapped.materials.map(m=>m.stock),['15','9']);
+  const edited=history(swapped)[0].entry;
+  assert.equal(edited.at,at);
+  assert.equal(edited.revision,2);
+  const revised=saveEdit(swapped,edited,{...edited,note:'Revised'});
+  assert.equal(revised.materials[1],swapped.materials[1]);
+  const copy=validateWorkspace(JSON.parse(JSON.stringify(revised)),validateExtras);
+  const restored=undoExtra(copy,entry.id).next;
+  assert.deepEqual(restored.materials.map(m=>m.stock),['15','12']);
+  assert.equal(jobEconomics(restored.quotes[0]).profit,jobEconomics(completed).profit);
+  assert.throws(()=>saveEdit(restored,edited,changed),/undone/);
+});
+
+test('Edit requires reservation consent and rejects shortage without partial changes',()=>{
+  const start=saveExtra(data,entry);
+  const original=start.unquoted[0];
+  const change=n=>({...original,lines:[{...entry.lines[0],usage:n}]});
+  assert.equal(previewEdit(start,original,change(10)).stock[0].warning,true);
+  assert.throws(()=>saveEdit(start,original,change(10)),/reservation/);
+  assert.throws(()=>saveEdit(start,original,change(11),true),/exceeds/);
+  assert.equal(start.materials[0].stock,'8');
+  const full=saveEdit(start,original,change(10),true);
+  const partial=saveEdit(full,full.unquoted[0],change(4));
+  assert.equal(partial.materials[0].stock,'6');
+  assert.equal(undoExtra(partial,original.id).next.materials[0].stock,'10');
+});
+
+test('Cost-only history can be linked to stock, unlinked, then corrected again',()=>{
+  const laborOnly={...entry,lines:[entry.lines[1]]};
+  const start=saveExtra(data,laborOnly);
+  const first=saveEdit(start,start.unquoted[0],entry);
+  const second=saveEdit(first,first.unquoted[0],laborOnly);
+  const third=saveEdit(second,second.unquoted[0],entry);
+  assert.equal(third.materials[0].stock,'8');
+  assert.equal(undoExtra(third,entry.id).next.materials[0].stock,'10');
+});
