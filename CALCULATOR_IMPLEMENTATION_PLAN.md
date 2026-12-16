@@ -175,3 +175,122 @@ Extend Phase 14 with side-by-side estimates, actuals and differences for materia
 Open View job costs on a completed job with recorded actuals. Compare quoted and actual material and packaging costs, labor and machine time and costs, production cost, seller shipping, selling fees and profit. Preview recipe changes appears when an associated saved recipe has matching lines with changed amounts. Cancel leaves the recipe intact. Apply to future quotes updates only the saved recipe.
 
 All 43 automated tests passed. Chrome verified 30 quoted and 65 actual finishing minutes at $25 per hour. The extra 35 minutes increased cost and reduced profit by $14.58. Cancelling retained 30 minutes. Applying loaded 65 minutes into a new quote while the entire saved job, including recorded actuals, remained unchanged.
+
+## Phase 20 · Product catalog and variants
+
+**Verified December 15, 2026.** Open /products. Existing saved recipes are base products. New product opens the quote editor. Enter the name and production costs, then choose Save as recipe. Product details manages SKU, category, default selling price, margin, photo and description. Search by product, variant or SKU and filter by category.
+
+- Add variant stores overrides on the same product. Blank fields inherit the base values. Material substitutions require the same unit. Quantities, labor minutes, price, target, description and photo can vary. Clear affected overrides before removing or changing the basis of a base line.
+- Select a customer and quantity and choose Start quote. Quote snapshots carry the product and variant IDs. Completed jobs contribute order value and recorded actuals contribute profit. Applying actual usage from a variant updates only that variant.
+- Estimates show current order costs, materials available after holds, labor and machine time, and theoretical weekly output from configured hours before bookings. Review changed line costs and margin. Confirm a suggested price for future orders or keep the current price. A base price change also affects variants inheriting it.
+- All 48 automated tests passed, including backup merge, SKU validation, inherited quantities, stock, pricing and variant actuals. Disposable Chrome checks covered a two-color wallet, photo inheritance, SKU search, mobile width, reload, customer selection, separate material deductions and an actuals update from 45 to 65 minutes. Keeping a price suppressed repeat prompts across quantities and another rate change reopened review. Suggested price acceptance affected only the selected variant.
+
+## Phase 21 · Production checklists and time tracking
+
+**Verified December 15, 2026.** Open Quotes and jobs → an accepted job → Production. Labor and machine steps use whole-order estimates from the issued recipe. Add reusable checks in Products → Product details before acceptance, or use Add step on one job. Jobs without timed lines or a template start with a basic checklist.
+
+- Start, pause, resume or check off a step. One labor or custom timer and one machine timer may run together across the workspace. Timers run until paused, including while the browser is closed. Use Time entries to correct or delete sessions before completing a job. The timer bar and Today link back to active production.
+- Recording actuals prefills matching cost lines with logged minutes. Untimed recipe lines retain their estimates for review. Extra checklist steps track time separately and never create costs. Saved actuals take precedence over timers. Production progress does not mark orders paid or shipped or deduct inventory.
+- All 53 automated tests passed. Disposable Chrome checks at 375 px verified reusable steps, a running timer in a second tab, completion protection, pausing from Today, editing and adding time, and the production shortcut. Two sessions totaled 35 minutes against a 30-minute estimate at $25 per hour. Actual labor was $14.58. A correction to 32 minutes survived reopening with both original entries and the quote intact.
+
+## Phase 22 · Multi-product quotes and orders
+
+Verified December 15, 2026. Start a quote, select additional catalog products or variants under Saved products and choose Add to order. Edit line quantities, prices, descriptions and photos. The first product retains the full recipe editor. Additional products use catalog recipe snapshots. Shared charges and payment terms apply once. Product profits allocate shared amounts by sales value, falling back to quantities for zero sales. Split shipping requires every item to be assigned.
+
+Chrome verified two wallet variants with per-destination allocations, a draft round trip, payment request description edits, a $100 payment against $485, a $385 balance, two receipt rows and stock deductions of two red and one blue. All 56 automated tests passed, including batch costing, split shipment validation, distinct timed steps and shared material reservations.
+
+## Phase 23 · Automatic backups and data recovery
+
+Verified December 15, 2026. Open Quotes and jobs → Data & backup. Each successful save queues a browser recovery point with customer records, photos, timed work, stock, payments and supporting files. The latest 12 points and one per day for the latest seven backup days are retained. Clearing site data can remove every browser copy. Use Choose backup folder for an optional verified daily JSON file in a dedicated subfolder, or download a portable copy. Folder permission may need renewal. No external destination is selected automatically.
+
+Review a browser point or a JSON file before replacing the workspace. Full recovery checks attachments, protects current records, checks for concurrent changes and reloads the app. Unsaved edits are lost on confirmed replacement. The separate merge workflow remains available.
+
+All 60 tests passed. Chrome verified automatic saves, cancel and confirm recovery, recovery from malformed storage, preservation of previous raw records, supporting file export and rejection of altered file bytes. The multi-item workflow also verified a 50% deposit, itemized PDF draft, reload and recovery point creation. Folder permission and daily file writes used a simulated file handle. A real user folder was not connected.
+
+## Roadmap after Phase 23
+
+Phase 24 is verified. Phases 25–26 are planned. Phases 27–28 are proposals for prioritization. Deliver each phase independently. Record the verification date, tests, remaining limitations and status here after each phase.
+
+| Phase | Status | Outcome |
+| --- | --- | --- |
+| 24. Business settings | Verified | Configure one maker’s identity, branding and quoting defaults without editing code. |
+| 24.5. Automated testing | Verified locally | Document current workflows, link requirements to executable cases, publish local coverage and prepare CI. |
+| 25. Customer portal | Planned | Share a specific quote revision and collect a decision online. |
+| 26. Analytics and forecasting | Planned | Use actual sales, costs and capacity to improve the monthly plan. |
+| 27. Cross-device sync | Proposed | Keep one workspace consistent across devices while retaining local access and backups. |
+| 28. Customer follow-up | Proposed | Manage repeat orders, reminders and consent-based outreach. |
+
+## Phase 24 · Business profiles, branding and configurable settings
+
+**Verified December 15, 2026.** Settings is available at `/settings`. Start with one business per workspace. Existing workspaces retain Dacha Craft’s current appearance and USD amounts. New makers can set up their own business without modifying the application. Keep multiple business accounts, currency conversion and tax automation outside this phase.
+
+### 24.1 · Profile and storage
+
+- Store a versioned business profile in the existing workspace. Include display name, legal name, contact email, phone, optional business address, website and social link. Separate private details from fields explicitly selected for customer documents.
+- Provide a Dacha Craft starting profile for existing data with the current logo, Dacha Craft LLC and @dacha.craft. Offer a blank setup for new makers. Leave unknown contact details empty.
+- Include settings and logo assets in automatic recovery, portable exports and full restores. During merge, keep current settings unless the user selects a reviewed replacement. Detect concurrent edits using existing workspace protections.
+- Verify migration from a Phase 23 workspace and a clean setup. Compare record counts, order totals, payment balances and inventory before and after migration.
+
+### 24.2 · Branding and document previews
+
+- Add logo upload, replacement and removal, a readable accent color, footer text and selectable contact links. Provide a text fallback when no logo is set. Keep product photos separate from the business logo.
+- Preview a sample multi-product quote, deposit request and receipt before saving. Support Save changes, Cancel and a confirmed reset of branding only. Mark unsaved changes and protect them when leaving Settings.
+- Use shared business details for the app header, browser title, customer documents, print layout, email subjects and bodies, attached PDFs, filenames and exports. Cover the separate PDF renderer in receipt-mail.mjs. Keep internal costs, stock, owner notes and private contact fields out of customer documents.
+- Capture the public profile and logo version when a quote is finalized. Preserve the profile for that order’s requests and receipts. Keep legacy issued documents on the original Dacha Craft identity. Retain prior logo assets while documents reference them. Allow a new quote or revision to use current settings.
+- Verify a rebrand with two distinct profiles. Reopen an old paid job and compare the original quote, receipt and PDF. Confirm the new branding appears on a new order only.
+
+### 24.3 · Quote defaults and shop preferences
+
+- Configure target margin, default sales channel and fees, quote validity in days, lead time, payment instructions, and optional fixed or percentage deposits. Show calculated expiration and payment split on a sample order.
+- Apply defaults to new quotes. Explicit product and variant settings take precedence over business defaults. Manual quote edits take precedence over both. Preserve saved drafts and accepted terms. Do not silently change product prices.
+- Link to existing Shop rates and production calendar settings for owner labor, electricity, machine rates, workdays and capacity. Maintain one source for each setting.
+- Separate display locale from accounting currency. Start with USD for existing workspaces. Allow supported two-decimal currencies such as USD, CAD and EUR during empty-workspace setup. Lock the currency once monetary records exist. Use the same currency code throughout screens, email, PDFs, CSV and forecasts. Changing display format must preserve numeric amounts. Do not relabel historical prices or mix currencies in reports.
+
+### 24.4 · Release checks
+
+- Validate names, contact links, logo size and format, color contrast, percentages, fee combinations, deposits and expiration dates. Check keyboard navigation, error messages, narrow screens at 375 px and printed pages.
+- Test a custom maker profile with a two-product order, two destinations, a 50% deposit, partial receipt, final balance and a later branding change. Compare customer preview, print, email and attached PDF. Check that empty optional fields leave no gaps.
+- Run the full automated suite. Use disposable browser records to test conflicting tabs, cancelled changes, backup merge and full recovery including historical logos. Mark Phase 24 verified only after these checks pass.
+
+### Phase 24 verification record · December 15, 2026
+
+- Passed all 67 automated tests, including seven business profile tests. Checked legacy order, payment and inventory preservation, private contacts, default precedence, validation, currency locking, concurrent changes and shared logo storage. Syntax and whitespace checks passed.
+- Tested in a disposable Chrome profile at 375 px. Checked keyboard navigation, unsaved changes, cancellation, contrast feedback, the empty profile, EUR formatting and a USD order. Generated a print PDF. Physical printing and external email delivery were not tested.
+- Tested two products and two shipping destinations totaling $485.00. Recorded a 50% payment and checked the $242.50 balance. Changed the name and removed the uploaded logo. The earlier quote and payment request retained the original brand, and the receipt preview and attached PDF matched the earlier versions. The next quote used the new business name.
+- Checked backup merge with and without opting into replacement, conflicting settings edits in two tabs, and full recovery including historical branding. Repeated logos share local storage. Portable backups include the original images.
+- One business per workspace. Existing records default to Dacha Craft and USD. Currency conversion, tax automation and online publishing remain outside this phase. Imported amounts must already be in the workspace currency.
+
+## Phase 24.5 · Automated testing and workflow verification
+
+**Verified locally on December 15, 2026.** See [functionality and acceptance requirements](docs/REQUIREMENTS.md) and [test execution and release checks](docs/TESTING.md).
+
+- All 74 Node tests and 39 Playwright scenarios passed in the final Windows run with disposable browser data. The requirements registry and suite agree on 39 unique case IDs. The route check covered 375 px and 1366 px.
+- Estimated combined line reach across all 13 root application modules was 7,315 of 8,123 lines (90.05%). The main UI module reached 87.22%, quote logic 98.01% and bookkeeping 95.92%. The generated HTML lists uncovered lines. Standalone Node coverage uses a different denominator.
+- Fixed the dashboard expense dialog being hidden with the Bookkeeping page. Verified entry from both screens.
+- Added a pull-request workflow and local report generation. Remote CI has not run. Native file permissions, physical printing, external email delivery, assistive technology and full visual review remain manual. These cases cover the documented workflows without certifying every individual control or combination.
+
+## Phase 25 · Customer portal and online quote approval
+
+**Planned.** The calculator currently runs on localhost. External customer links require a hosted service. Keep the calculator usable offline and make publishing an explicit action.
+
+1. Define the hosting, account access, retention and cost model. Publish only a customer-facing snapshot of a selected revision. Keep the full maker workspace private.
+2. Create revocable, expiring links with a mobile preview, downloadable document, item details, shipping, terms, deposit and balance. Allow Approve, Request changes and Decline. Record the decision, timestamp and exact revision.
+3. Bring decisions into Quotes and jobs and Today. Acceptance must reserve inventory once. Revisions invalidate older approval links. Approval must never record a payment. Keep payment processing separate.
+4. Verify expired and revoked links, access isolation, repeat submissions, conflicting revisions and offline reconciliation. Confirm no internal pricing or other customer records are exposed. Use a test deployment before publishing real data.
+
+## Phase 26 · Business analytics and sales forecasting
+
+**Planned.** Extend the existing dashboard and Monthly plan. Local analytics can proceed independently if hosting decisions delay Phase 25.
+
+1. Compare periods by product, variant, customer and channel. Show sales, profit, margin, owner earnings per hour, quote conversion and repeat orders. Distinguish cash received, booked orders and completed jobs with actuals.
+2. Compare forecast and actual results. Suggest future quantities using historical demand and accepted work. Flag insufficient history and avoid counting accepted work twice.
+3. Model price, labor, materials, machine capacity and seasonal demand in editable scenarios. Show expected profit, cash needs, bottlenecks and restocking implications. Save scenarios separately from live prices and inventory.
+4. Reconcile results against bookkeeping and job costs for refunds, partial payments, cancellations and multi-product orders. Test empty periods and export the underlying figures.
+
+## Phase 27 · Cross-device sync
+
+**Proposed.** Add optional authenticated workspace sync, offline editing, attachment transfer and conflict review. Keep automatic backups independent of sync. Verify simultaneous edits on two devices, interrupted connections and recovery without duplicate payments, stock movements or running timers.
+
+## Phase 28 · Customer follow-up and repeat sales
+
+**Proposed.** Add private follow-up reminders, reorder shortcuts, purchase-history filters and editable email drafts. Separate order correspondence from marketing. Honor customer opt-in and unsubscribe status. Preview recipients and require explicit confirmation before sending. Verify withdrawn consent, duplicate addresses and cancelled orders.

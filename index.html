@@ -18,19 +18,37 @@
       <a data-view="today-view" href="/today">Today</a>
       <a data-view="quote-view" href="/quote">Quote</a>
       <a data-view="saved-view" href="/quotes">Quotes and jobs</a>
+      <a data-view="products-view" href="/products">Products</a>
       <a data-view="library-view" href="/materials">Material library</a>
       <a data-view="rates-view" href="/shop-rates">Shop rates</a>
       <a data-view="customers-view" href="/customers">Customers</a>
       <a data-view="books-view" href="/bookkeeping">Bookkeeping</a>
       <a data-view="plan-view" href="/plan">Monthly plan</a>
+      <a data-view="settings-view" href="/settings">Settings</a>
     </nav>
+    <div id="active-timers" class="actions" hidden aria-label="Running timers"></div>
+    <p id="backup-alert" role="alert" class="loss" hidden></p>
     <p id="workspace-status" role="status" hidden></p>
     <p id="workspace-revision-status" class="hint" role="status"></p>
+    <section id="products-view" hidden aria-labelledby="catalog-heading">
+      <div class="panel">
+        <div class="panel-heading"><h1 id="catalog-heading">Products</h1><button class="primary-action" id="catalog-new">New product</button></div>
+        <div class="fields">
+          <label>Search products<input type="search" id="catalog-search" placeholder="Product, variant or SKU"></label>
+          <label>Category<select id="catalog-category"></select></label>
+          <label>Customer for new quote<select id="catalog-customer"></select></label>
+          <label>Order quantity<input type="number" id="catalog-quantity" min="1" step="1" placeholder="Use recipe quantity"></label>
+        </div>
+        <p class="hint" id="catalog-count" role="status"></p>
+        <p class="hint">Estimates use current rates and available stock after reservations. Weekly capacity assumes repeat orders of this size using configured shop hours before other bookings.</p>
+      </div>
+      <div id="catalog-list"></div>
+    </section>
     <section id="today-view" class="panel" hidden aria-labelledby="today-heading">
       <div class="panel-heading"><h1 id="today-heading">Today</h1><time id="today-date"></time></div>
       <div class="inline-controls">
         <label>Show tasks<select id="today-filter">
-          <option value="">All tasks</option><option value="start">Production starts</option>
+          <option value="">All tasks</option><option value="start">Production starts</option><option value="production">In production</option>
           <option value="ship">Shipments</option><option value="payment">Overdue payments</option>
           <option value="review">Bookkeeping review</option>
         </select></label>
@@ -103,7 +121,7 @@
           <h2 id="order-heading">Order details</h2>
           <div class="fields">
             <label class="wide">Product<input id="product" value="Buttero luggage tag"></label>
-            <label>Items in the order<input id="quantity" type="number" min="1" step="1" value="1" required></label>
+            <label><span id="first-quantity-label">Items in the order</span><input id="quantity" type="number" min="1" step="1" value="1" required></label>
             <label>Price per item ($)<input id="price" type="number" min="0" step="0.01" value="0" required></label>
             <label>Target margin (%)<input id="target" type="number" min="0" max="99.99" step="0.01" value="50" required></label>
             <button type="button" id="solve-price">Use suggested price</button>
@@ -127,10 +145,16 @@
           <h2 id="product-recipe-heading">Start from a saved recipe (optional)</h2>
           <div class="inline-controls">
             <label>Saved product<select id="pick-product"></select></label>
+            <label id="pick-variant-label" hidden>Variant<select id="pick-variant"></select></label>
             <button type="button" id="start-product-quote" disabled>Load recipe</button>
+            <button type="button" id="add-order-item">Add to order</button>
             <button type="button" id="save-product-recipe">Save as recipe</button>
           </div>
           <p id="active-recipe" class="hint" role="status"></p>
+          <button type="button" id="remove-first" hidden>Remove first product</button>
+          <div id="order-extras"></div>
+          <div id="order-summary" hidden></div>
+          <p id="order-terms-hint" class="hint" hidden>Each added product uses its saved recipe with current rates at the time you add it. Set shipping, discounts and fees once for the order below.</p>
         </section>
         <section class="panel" aria-labelledby="recipe-heading">
           <div class="panel-heading"><h2 id="recipe-heading">Production recipe</h2><button type="button" id="add-row">Add custom cost</button></div>
@@ -198,7 +222,7 @@
             <label>Quote date<input id="quote-issued" type="date" required></label>
             <label>Valid through (optional)<input id="quote-expiration" type="date"></label>
             <div class="wide">
-              <label>Item description<textarea id="quote-description" rows="3" maxlength="600"></textarea></label>
+              <label><span id="first-description-label">Item description</span><textarea id="quote-description" rows="3" maxlength="600"></textarea></label>
               <button type="button" id="generate-quote-description">Generate from materials</button>
               <p id="quote-description-status" class="hint" role="status" hidden></p>
             </div>
@@ -459,24 +483,6 @@
       <div id="statement" hidden><label>Statement net change ($)<input id="statement-net" type="number" step="0.01"></label><p id="statement-gap" role="status"></p></div>
       <div class="actions"><button id="book-csv">Export register CSV</button><button id="category-csv">Export category totals CSV</button></div>
       <p role="status" id="book-feedback"></p><div id="book-rows"></div>
-      <dialog id="book-dialog" aria-labelledby="book-title"><form id="book-form">
-        <h2 id="book-title">Record transaction</h2><div id="book-source"></div>
-        <div class="book-fields">
-          <label>Type<select name="kind"><option>Expense</option><option>Purchase</option><option>Supplier refund</option><option>Customer refund</option><option disabled>Payment</option></select></label>
-          <label>Category<input required name="category" list="categories"></label>
-          <datalist id="categories"><option>Materials</option><option>Postage</option><option>Packaging</option><option>Equipment</option><option>Fees</option><option>Other</option></datalist>
-          <label>Job<select name="job"></select></label><label>Vendor<input name="vendor"></label><label>Order number<input name="order"></label>
-          <label>Transaction date<input type="date" name="date" required></label><label>Payment date if paid<input type="date" name="paid"></label>
-          <label>Total including tax ($)<input type="number" name="cents" required min=".01" step=".01"></label>
-          <label>Tax included ($)<input type="number" name="tax" min="0" step=".01"></label>
-          <label>Additional processing fee ($)<input type="number" name="fee" min="0" step=".01"></label>
-          <label>Account or method<input name="account"></label><label>Supporting documents<input type="file" name="files" multiple></label>
-        </div>
-        <label id="book-unpaid" hidden><input type="checkbox" name="unpaid"> Confirm invoice is unpaid</label>
-        <label><input type="checkbox" name="matched"> Matched to statement</label>
-        <p id="book-error" role="alert"></p>
-        <div class="actions"><button class="primary primary-action">Confirm transaction</button><button type="button" id="book-cancel">Cancel</button></div>
-      </form></dialog>
     </section>
     <section id="saved-view" class="panel" hidden aria-labelledby="saved-heading">
       <h1 id="saved-heading">Quotes and jobs</h1>
@@ -494,7 +500,24 @@
       <div id="saved-plans"></div>
       <details class="secondary-actions" id="data-backup">
         <summary>Data &amp; backup</summary>
-      <p class="hint">Data stays in this browser. Backups include supporting documents. Keep a portable copy in a private location.</p>
+        <section class="recovery-panel">
+          <h3>Automatic backups</h3>
+          <p id="recovery-status" class="hint" role="status"></p>
+          <p class="hint">After each save this browser keeps the latest 12 recovery points plus the latest copy from each of the last 7 backup days. Clearing site data can erase these copies. Backups include private customer information and supporting files.</p>
+          <div class="actions"><button id="backup-now">Back up now</button><button id="backup-folder">Choose backup folder</button><button id="backup-disconnect" hidden>Disconnect folder</button></div>
+          <p id="folder-status" class="hint" role="status">Optional folder backups update one JSON file per day in a private folder you choose. Reconnect if browser permission expires.</p>
+          <h3>Recover a workspace</h3>
+          <label>Browser recovery point<select id="recovery-list"></select></label>
+          <p id="recovery-counts" class="hint"></p>
+          <div class="actions">
+            <button id="download-point" disabled>Download copy</button>
+            <button id="recover-point" disabled>Review full restore</button>
+            <button id="download-damaged" hidden>Download previous raw records</button>
+          </div>
+          <label>Review a backup file for full replacement<input type="file" id="recover-file" accept=".json,application/json"></label>
+          <h3>Export or merge</h3>
+          <p class="hint">Import and merge keeps existing jobs, stock and payment history.</p>
+        </section>
       <div class="actions"><button type="button" id="export-backup">Export JSON backup</button><label class="file-control">Choose backup to review<input id="import-backup" type="file" accept=".json,application/json"></label></div>
         <p id="backup-feedback" class="hint" role="status"></p>
       </details>
@@ -594,11 +617,19 @@
         <label id="receipt-photo-control" hidden>Finished product photo (optional)<input id="receipt-photo-file" type="file" accept="image/jpeg,image/png,image/webp"></label>
         <button type="button" id="remove-receipt-photo" hidden>Remove finished product photo</button>
         <p id="receipt-photo-status" class="hint" role="status"></p>
+        <div id="request-description-editor" hidden>
+          <label id="request-item-label" hidden>Product<select id="request-item"></select></label>
+          <label>Item description<textarea id="request-description" rows="3" maxlength="600" aria-describedby="request-description-help"></textarea></label>
+          <div class="actions">
+            <p id="request-description-help" class="hint">For this payment request only. Reopening it restores the quote description.</p>
+            <button type="button" id="restore-request-description">Restore quote description</button>
+          </div>
+        </div>
       </div>
       <article class="customer-paper panel">
         <header class="customer-header">
           <div class="customer-masthead">
-            <img class="customer-logo" src="/assets/dacha-craft-logo.jpg" alt="Dacha Craft" width="1124" height="965">
+            <div><img class="customer-logo" src="/assets/dacha-craft-logo.jpg" alt="Dacha Craft" width="1124" height="965"><strong class="brand-name"></strong></div>
             <h1 id="customer-quote-heading" tabindex="-1">Quote</h1>
             <p id="customer-document-type">Quote</p>
           </div>
@@ -628,6 +659,7 @@
             <thead><tr><th scope="col">Cost</th><th scope="col">Total used</th><th scope="col">Rate</th><th scope="col">Amount</th></tr></thead>
             <tbody id="internal-quote-lines"></tbody>
           </table>
+          <div id="internal-order-items"></div>
           <dl id="internal-quote-totals"></dl>
         </section>
         <footer id="customer-quote-footer" class="customer-footer">
@@ -636,7 +668,64 @@
         </footer>
       </article>
     </section>
+  <section id="settings-view" class="panel" hidden>
+      <h1>Settings</h1>
+      <div class="business-layout">
+      <form id="business-form">
+        <h2>Business profile</h2>
+        <button type="button" id="blank-maker">Start with a blank profile</button>
+        <div class="business-grid">
+          <label>Business name<input name="displayName" type="text" required maxlength="70"></label><label>Legal name<input name="legalName" type="text" maxlength="120"></label>
+          <label>Accounting currency<select name="currency"><option value="USD">USD</option><option value="CAD">CAD</option><option value="EUR">EUR</option></select></label><label>Display format<select name="locale"><option value="en-US">United States</option><option value="en-CA">Canada</option><option value="en-GB">United Kingdom</option><option value="de-DE">Germany</option><option value="fr-FR">France</option></select></label>
+        </div>
+        <p class="hint">Currency locks after the first financial record. Display format only changes how amounts appear.</p>
+        <h2>Contact details</h2>
+        <p>Only checked contacts appear on customer documents.</p>
+        <div class="contact-choice"><label>Email<input name="email" type="email" maxlength="220"></label><label class="check-label"><input type="checkbox" name="show-email">Show email</label></div>
+<div class="contact-choice"><label>Phone<input name="phone" type="tel" maxlength="220"></label><label class="check-label"><input type="checkbox" name="show-phone">Show phone</label></div>
+<div class="contact-choice"><label>Business address<input name="address" type="text" maxlength="220"></label><label class="check-label"><input type="checkbox" name="show-address">Show address</label></div>
+<div class="contact-choice"><label>Website<input name="website" type="url" maxlength="220"></label><label class="check-label"><input type="checkbox" name="show-website">Show website</label></div>
+<div class="contact-choice"><label>Social link<input name="social" type="url" maxlength="220"></label><label class="check-label"><input type="checkbox" name="show-social">Show social</label></div>
+        <h2>Branding</h2>
+        <label>Upload or replace logo<input id="brand-file" type="file" accept="image/jpeg,image/png,image/webp"></label>
+        <div class="actions"><button type="button" id="remove-logo">Remove logo</button><button type="button" id="reset-brand">Reset branding</button></div>
+        <label>Accent color<input name="accent" type="color" ></label><label>Footer message<input name="footer" type="text" maxlength="160"></label>
+        <h2>New quote defaults</h2>
+        <div class="business-grid">
+          <label>Target margin (%)<input name="target" type="number" min="0" step="0.01" required></label><label>Sales channel<input name="channel" type="text" required maxlength="60"></label>
+          <label>Selling fee (%)<input name="fee" type="number" min="0" step="0.01" required></label><label>Fixed fee<input name="fixed" type="number" min="0" step="0.01" required></label>
+          <label>Valid for days (0 for no expiry)<input name="validity" type="number" min="0" max="3650" required></label><label>Lead time<input name="leadTime" type="text" ></label>
+          <label>Deposit<select name="deposit"><option value="">None</option><option value="percent">Percentage</option><option value="fixed">Fixed amount</option></select></label><label>Deposit amount or %<input name="amount" type="number" min="0" step="0.01" required></label>
+        </div>
+        <label>Payment instructions<textarea maxlength="400" name="instructions"></textarea></label>
+        <p>Manage labor, machines and electricity in <a href="/shop-rates">Shop rates</a> and workdays in the <a href="/plan/calendar">production calendar</a>.</p>
+        <div class="actions"><button class="primary" type="submit" id="business-save">Save changes</button><button type="button" id="business-cancel">Cancel</button></div>
+        <p role="status" id="business-status"></p>
+      </form>
+      <aside><h2>Customer preview</h2>
+        <label>Sample document<select id="sample-kind"><option>Customer quote</option><option>Deposit request</option><option>Receipt</option></select></label>
+        <article class="panel" id="brand-preview"></article>
+      </aside></div>
+    </section>
   </main>
+      <dialog id="book-dialog" aria-labelledby="book-title"><form id="book-form">
+        <h2 id="book-title">Record transaction</h2><div id="book-source"></div>
+        <div class="book-fields">
+          <label>Type<select name="kind"><option>Expense</option><option>Purchase</option><option>Supplier refund</option><option>Customer refund</option><option disabled>Payment</option></select></label>
+          <label>Category<input required name="category" list="categories"></label>
+          <datalist id="categories"><option>Materials</option><option>Postage</option><option>Packaging</option><option>Equipment</option><option>Fees</option><option>Other</option></datalist>
+          <label>Job<select name="job"></select></label><label>Vendor<input name="vendor"></label><label>Order number<input name="order"></label>
+          <label>Transaction date<input type="date" name="date" required></label><label>Payment date if paid<input type="date" name="paid"></label>
+          <label>Total including tax ($)<input type="number" name="cents" required min=".01" step=".01"></label>
+          <label>Tax included ($)<input type="number" name="tax" min="0" step=".01"></label>
+          <label>Additional processing fee ($)<input type="number" name="fee" min="0" step=".01"></label>
+          <label>Account or method<input name="account"></label><label>Supporting documents<input type="file" name="files" multiple></label>
+        </div>
+        <label id="book-unpaid" hidden><input type="checkbox" name="unpaid"> Confirm invoice is unpaid</label>
+        <label><input type="checkbox" name="matched"> Matched to statement</label>
+        <p id="book-error" role="alert"></p>
+        <div class="actions"><button class="primary primary-action">Confirm transaction</button><button type="button" id="book-cancel">Cancel</button></div>
+      </form></dialog>
   <dialog id="completed-shipping-dialog" aria-labelledby="completed-shipping-heading">
     <form id="completed-shipping-form">
       <h2 id="completed-shipping-heading">Add shipping to the customer balance</h2>
@@ -713,6 +802,38 @@
         <button type="button" id="use-full-payment-balance">Use full balance</button>
         <button>Record payment</button>
       </div>
+    </form>
+  </dialog>
+  <dialog id="work-dialog" aria-labelledby="work-heading">
+    <form id="work-form">
+      <h2 id="work-heading">Time entry</h2>
+      <label><span id="work-label">Minutes</span><input id="work-value" required maxlength="160" min="0.00001" step="any"></label>
+      <p id="work-help" class="hint"></p>
+      <p id="work-error" role="alert" class="loss"></p>
+      <div class="actions"><button class="primary-action" id="work-save">Save</button><button type="button" id="work-cancel">Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="catalog-dialog" aria-labelledby="catalog-title">
+    <form id="catalog-form">
+      <h2 id="catalog-title">Product details</h2>
+      <div class="fields">
+        <label><span id="catalog-name-label">Product name</span><input name="title" maxlength="150" required></label>
+        <label>SKU<input name="sku" maxlength="80"></label>
+        <label id="product-checks" class="wide">Additional production steps (one per line)<textarea name="checklist" rows="3" placeholder="Inspect stitching&#10;Check personalization"></textarea><span class="hint">Labor and machine steps are automatic. Extra checks apply to future accepted jobs and all variants.</span></label>
+        <label id="catalog-group">Category<input name="group" maxlength="100"></label>
+        <label>Unit price ($)<input name="price" type="number" min="0" step="0.01"></label>
+        <label>Target margin (%)<input name="margin" type="number" min="0" max="99.99" step="0.01"></label>
+        <label class="wide">Customer description<textarea name="description" rows="3"></textarea></label>
+        <label class="wide">Product photo<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
+      </div>
+      <label class="check-label"><input type="checkbox" name="removePhoto">Remove saved photo</label>
+      <section id="variant-adjustments">
+        <h3>Recipe overrides</h3>
+        <p class="hint">Leave fields blank to inherit the base product. Material choices use the same unit. Entering a fixed amount replaces any cut dimensions for this variant.</p>
+        <div id="variant-lines"></div>
+      </section>
+      <p id="catalog-error" class="loss" role="alert"></p>
+      <div class="actions"><button class="primary-action" id="catalog-save">Save</button><button type="button" id="catalog-close">Cancel</button></div>
     </form>
   </dialog>
   <dialog id="quote-materials-dialog" aria-labelledby="quote-materials-heading">

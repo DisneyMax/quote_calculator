@@ -14,6 +14,12 @@ Use Ctrl+C to stop the server. The browser app has no package dependencies. To r
 node examples/luggage-tag.mjs
 ```
 
+## Requirements and verification
+
+See [functionality and requirements](docs/REQUIREMENTS.md) for each user flow and its test ID. The [testing guide](docs/TESTING.md) covers local setup, focused runs, the coverage calculation and manual checks. Playwright is only needed for testing.
+
+Run `npm run test:all` after installing development dependencies. Open `test-results/index.html` after a complete run. The browser suite uses a disposable workspace and a temporary loopback port.
+
 ## Quote rules
 
 - Rates express a purchase cost in cents and the usable quantity it buys. Match usage and rate units within each row. For hourly rates, enter the cents per hour as the cost and 60 minutes as the rate quantity.

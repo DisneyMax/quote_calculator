@@ -6,10 +6,13 @@ $files = @{
     '/index.html' = 'index.html'
     '/styles.css' = 'styles.css'
     '/assets/dacha-craft-logo.jpg' = 'assets/dacha-craft-logo.jpg'
+    '/business.mjs' = 'business.mjs'
     '/app.mjs' = 'app.mjs'
     '/workspace-store.mjs' = 'workspace-store.mjs'
     '/books.mjs' = 'books.mjs'
     '/forecast.mjs' = 'forecast.mjs'
+    '/production.mjs' = 'production.mjs'
+    '/catalog.mjs' = 'catalog.mjs'
     '/calendar.mjs' = 'calendar.mjs'
     '/receipt-mail.mjs' = 'receipt-mail.mjs'
     '/quote.mjs' = 'quote.mjs'
@@ -20,7 +23,7 @@ $files = @{
     '/vendor/pdfjs/pdf.worker.min.mjs' = 'vendor/pdfjs/pdf.worker.min.mjs'
     '/examples/luggage-tag-data.mjs' = 'examples/luggage-tag-data.mjs'
 }
-foreach ($route in '/dashboard','/today','/quote','/quotes','/materials','/shop-rates','/customers','/bookkeeping','/plan','/plan/calendar') {
+foreach ($route in '/dashboard','/settings','/today','/products','/quote','/quotes','/materials','/shop-rates','/customers','/bookkeeping','/plan','/plan/calendar') {
     $files[$route] = 'index.html'
 }
 $types = @{

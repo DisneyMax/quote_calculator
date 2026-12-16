@@ -1,0 +1,12 @@
+{
+  "name": "dacha-craft",
+  "private": true,
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "test:e2e": "node qa/run.mjs",
+    "test:all": "npm test && npm run test:e2e"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}
