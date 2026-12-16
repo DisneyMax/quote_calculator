@@ -1,13 +1,14 @@
-import {calculateQuote,quoteWorkflowStage} from './quote.mjs';
+import {materialParts,calculateQuote,quoteWorkflowStage} from './quote.mjs';
 import {recordStock,convertStockQuantity,quoteMaterialNeeds,applyQuoteUsage,reservationIndex,stockPosition} from './inventory.mjs';
 
 export const reasons=['Complimentary item','Promotional sample','Replacement','Material waste','Rework','Prototype','Personal use','Other'];
 
 export function productionLines(input,quantity){
   const batch=input.useBatches===false?{started:quantity,sellable:quantity}:input.batch;
-  return calculateQuote({batch,quantity,recipe:input.recipe,priceCents:0}).lines.map(line=>{
+  return materialParts(calculateQuote({batch,quantity,recipe:input.recipe,priceCents:0}).lines).map(line=>{
     const {id,category,label,material,rate,totalUsage}=line;
-    return {id,category,label,material,rate,usage:totalUsage,scope:'order'};
+    return {id:material?JSON.stringify([id,material.id]):id,category,label,material,rate,
+      ...(line.itemCount?{itemCount:line.itemCount}:{}),usage:totalUsage,scope:'order'};
   });
 }
 

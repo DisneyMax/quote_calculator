@@ -80,3 +80,9 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 | Scenario | Steps | Required outcome |
 |---|---|---|
 | EXTRA | Add two complimentary keychains to an accepted job, post job usage, reload and record standalone waste. Cancel undo, then reverse waste and the linked run. | Stock moves from 20 to 18 to 17 to 16.5. Cancel leaves stock unchanged. Undo restores 17 then 19, retaining the original job deduction. Both runs show Undone after reload. Original quote stays unchanged and waste costs $0.50. |
+
+### Phase 28.6 · Configurable recipes
+
+| Scenario | Steps | Required outcome |
+|---|---|---|
+| SLOTS | Save a 3–4 oz recipe. Quote five units with two olive, use only olive at completion, then record and undo a mixed run. | Heavy leather is excluded, the mixed cost is $7, both colors appear in reservations and undo preserves prior usage. |

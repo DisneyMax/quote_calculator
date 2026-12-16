@@ -1,4 +1,4 @@
-import { calculateQuote, quoteWorkflowStage } from "./quote.mjs";
+import { materialParts, calculateQuote, quoteWorkflowStage } from "./quote.mjs";
 
 function scaled(value, precision = 6) {
   const match = /^(\d+)(?:\.(\d+))?$/.exec(String(value));
@@ -81,7 +81,7 @@ export function reservesStock(job) {
 
 // Keep overrides in the unit used when edited. Reuse normal conversion on each read.
 export function reservationNeeds(job, materials, reservations) {
-  const lines = calculateQuote(job.input).lines;
+  const lines = materialParts(calculateQuote(job.input).lines);
   const edits = job.reservationOverrides ?? [];
   if (!Array.isArray(edits)) throw Error("Invalid material reservations.");
   const changed = new Map();
@@ -128,7 +128,7 @@ export function stockPosition(item, reservations, excludeJob) {
 export function quoteMaterialNeeds(lines, materials, reservations, excludeJob) {
   const stock = new Map(materials.map(item => [item.id, item]));
   const needs = new Map();
-  for (const line of lines) {
+  for (const line of materialParts(lines)) {
     if (!line.material?.id) continue;
     const use = scaled(line.totalUsage, 9);
     if (!use) continue;

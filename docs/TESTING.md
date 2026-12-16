@@ -81,3 +81,9 @@ Add a requirement row with a unique uppercase ID, user action and observable out
 Run `node --test unquoted.test.mjs` for linked labor and stock costs, duplicate IDs, reservation overrides, insufficient stock, aggregation, backup consistency and multi-product allocation. Run `node qa/run.mjs EXTRA` for the browser path from a library import through a complimentary recipe, job actuals and standalone fractional waste. The scenario checks the original quote input after stock posting. Use the full suite for customer documents and general regression coverage.
 
 The EXTRA browser scenario also checks cancellation, confirmed reversals from both history views, unchanged quote data and reversal persistence. The unit suite verifies restoration of profitability and owner minutes, rounded deductions, converted leather ranges, later receipts, payment preservation, duplicate undo prevention and missing stock records.
+
+## Phase 28.6 verification
+
+Run `node --test configurable.test.mjs` for compatibility, split counts, batch waste, rounding, reservations, actual costs, multi-product orders and variants. Run `node qa/run.mjs SLOTS` to import three leather weights, configure a recipe, check the picker at 375 px, price a mixed order, inspect reservations, change actual stock usage, reload, and post and undo a mixed standalone run.
+
+The browser fixture uses 0.1 sq ft per keychain. Three red at $10/sq ft plus two olive at $20/sq ft cost $7. Switching production to five olive consumes 0.5 sq ft of olive. The original quoted split remains saved. A later standalone run and reversal must return both stocks to their post-order balances.
