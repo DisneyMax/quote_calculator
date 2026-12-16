@@ -5,7 +5,9 @@ const scenario=(...args)=>cases.push(args);
 const state=page=>page.evaluate(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')));
 const nav=(page,path)=>page.locator('.workspace-nav a[data-view][href="/'+path+'"]').click();
 const button=(p,name)=>p.getByRole('button',{name,exact:true}).first().click();
-const contains=async(p,selector,s)=>assert.ok((await p.innerText(selector)).includes(s),selector+' expected '+s+' in '+await p.innerText(selector));
+const contains=async(p,selector,s)=>{
+  await p.waitForFunction(([selector,s])=>document.querySelector(selector)?.innerText.includes(s),[selector,s]);
+};
 const fill=async(p,form,values)=>{
   for(const [name,value] of Object.entries(values))await p.fill('#'+form+' [name="'+name+'"]',String(value));
 };
@@ -206,23 +208,8 @@ const run=(p,id)=>p.evaluate(async id=>{
       biz.displayName.value="Changed";
       c('business-save');
       await wait(()=>state().business.displayName==='Changed');
-      const win=window.open('/quotes');
-      await wait(()=>win.document.getElementById('recovery-list')?.options.length>=2);
-      const el=id=>win.document.getElementById(id);
-      el('data-backup').open=true;
-      await new Promise(r=>setTimeout(r,100));
-      el('recovery-list').value=point;
-      el('recovery-list').onchange();
-      el('recover-point').click();
-      await wait(()=>el('quote-review-dialog').open);
-      el('quote-review-dialog').close("cancel");
-      check(state().business.displayName==='Changed','cancel');
-      el('recover-point').click();
-      await wait(()=>el('quote-review-dialog').open);
-      el('apply-quote-review').click();
-      await wait(()=>state().business.displayName==='New shop');
-      check(JSON.stringify(state().quotes)===old,'restore');
-      return 'restored';
+      await wait(()=>[...g("recovery-list").options].some(o=>o.text.endsWith("v"+state().revision)));
+      return {point,old};
     }
     nav("quotes");
     act('View receipts');
@@ -427,7 +414,19 @@ scenario('MAIL',"Edit, clear and restore request descriptions without changing t
   await run(page,'MAIL');
 },375);
 scenario('RESTORE',"Cancel and then restore an earlier workspace with the original payment and historical logo.",async page=>{
-  await run(page,'RESTORE');
+  const {point,old}=await run(page,'RESTORE');
+  const other=await page.context().newPage();
+  await other.goto('/quotes');
+  await other.click('#data-backup summary');
+  await other.selectOption('#recovery-list',point);
+  await other.click('#recover-point');
+  await other.click('#quote-review-dialog [value=cancel]');
+  assert.equal((await state(page)).business.displayName,'Changed');
+  await other.click('#recover-point');
+  await contains(other,'#quote-review-content','New shop');
+  await Promise.all([other.waitForEvent('load'),other.click('#apply-quote-review')]);
+  assert.equal((await state(page)).business.displayName,'New shop');
+  assert.deepEqual((await state(page)).quotes,JSON.parse(old));
 },375);
 scenario('MERGE',"Keep current settings by default, allow reviewed replacement and block conflicting edits from a second tab.",async page=>{
   await run(page,'MERGE');
@@ -506,6 +505,7 @@ scenario('STOCK','Create weighted leather. Find zero stock, record a half-unit r
   await action(p,'#materials','Delete material');
   await p.click('#confirm-delete-material');
   await p.waitForSelector('#delete-material-dialog',{state:'hidden'});
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).materials.length===1);
   assert.deepEqual((await state(p)).materials.map(m=>m.name),['Red hide']);
 });
 scenario('PO','Order low stock, save a draft, receive in two deliveries and reconcile the remaining inventory exactly once.',async p=>{
@@ -592,7 +592,7 @@ scenario('PLAN','Build a forecast from a saved quote, add an expense, export the
   await p.locator('#plan-costs input').first().fill('Promotions');
   await p.locator('#plan-costs input[type=number]').first().fill('5');
   await button(p,'Save plan');
-  await p.waitForFunction(()=>document.querySelector('#plan-save-status').textContent.includes('saved'));
+  await p.waitForFunction(()=>document.querySelector('#plan-save-status').textContent.includes('plan saved'));
   assert.match(await download(p,'#plan-csv'),/Statement/);
   await nav(p,'quotes');
   await action(p,'#saved-plans','Open');
@@ -617,6 +617,7 @@ scenario('EDIT','Change the ready quote in place, filter jobs by name, duplicate
   await action(p,'#saved-quotes','Delete quote');
   await p.click('#delete-quote-dialog .confirm-delete');
   await p.waitForSelector('#delete-quote-dialog',{state:'hidden'});
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).quotes.length===1);
   assert.deepEqual((await state(p)).quotes.map(q=>q.id),[records[0].id]);
 });
 
@@ -647,6 +648,7 @@ scenario('TIMER','Add a production step, run and pause its timer from another pa
   await button(p,'Add step');
   await p.fill('#work-value','Edge paint');
   await p.click('#work-save');
+  await p.waitForSelector('#work-dialog',{state:'hidden'});
   await contains(p,'#job-production','Edge paint');
   await button(p,'Start');
   await nav(p,'today');
@@ -657,6 +659,7 @@ scenario('TIMER','Add a production step, run and pause its timer from another pa
   await button(p,'Log minutes');
   await p.fill('#work-value','15');
   await p.click('#work-save');
+  await p.waitForSelector('#work-dialog',{state:'hidden'});
   // Checklist events revert the old checkbox until the persisted row is rendered.
   const done=p.locator('#job-production input[type=checkbox]').first();
   await done.click();
@@ -678,10 +681,12 @@ scenario('HOLD','Reserve linked leather, override the hold, restore the recipe r
   await action(p,'#saved-quotes','Check materials');
   await p.locator('#quote-materials-list input[type=number]').first().fill('0.5');
   await p.click('#save-reservations');
+  await p.waitForSelector('#quote-materials-dialog',{state:'hidden'});
   assert.equal((await state(p)).quotes[0].reservationOverrides[0].amount,'0.5');
   await action(p,'#saved-quotes','Check materials');
   await p.click('#restore-reservations');
   await p.click('#save-reservations');
+  await p.waitForSelector('#quote-materials-dialog',{state:'hidden'});
   await action(p,'#saved-quotes','Cancel job');
   await p.selectOption('#saved-quote-stage','cancelled');
   await contains(p,'#saved-quotes','Wallet');
@@ -792,11 +797,13 @@ scenario('CUT','Convert two 120 by 100 mm cuts to square feet. Review the materi
   await p.click('#material-submit');
   await contains(p,'#quote-review-content','432');
   await p.click('#apply-quote-review');
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).materials[0].unit==='sq in');
   await nav(p,'quote');
   await expose(p,'#refresh-rates');
   await p.click('#refresh-rates');
   await contains(p,'#quote-review-content','sq in');
   await p.click('#apply-quote-review');
+  await p.waitForFunction(()=>Number(document.querySelector('#recipe [data-field=usage]').value)>1);
   assert.ok(Math.abs(Number(await usage())-24000/645.16)<0.002);
   assert.equal(await p.textContent('#production'),cost);
 });
@@ -837,6 +844,7 @@ scenario('COPY','Generate the description and included services from recipe line
   await p.click('#apply-quote-review');
   await p.click('#generate-quote-included');
   await p.click('#apply-quote-review');
+  await p.waitForFunction(()=>document.querySelector('#quote-included').value.length>0);
   assert.match(await p.inputValue('#quote-description'),/Red hide/);
   assert.match(await p.inputValue('#quote-included'),/Engraving\nHand finishing/);
   await p.fill('#quote-description','Custom tag');
@@ -1118,7 +1126,7 @@ scenario('BRAND','Change public visibility, inspect all three branding samples, 
   }
   await p.click('#reset-brand');
   await p.click('#business-save');
-  await p.waitForFunction(()=>document.querySelector('#business-status').textContent.includes('saved'));
+  await p.waitForFunction(()=>document.querySelector('#business-status').textContent.startsWith('Changes saved.'));
   const data=await state(p);
   assert.equal(data.business.displayName,'Sample studio');
   assert.equal(data.business.footer,'');
