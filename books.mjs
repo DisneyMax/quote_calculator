@@ -67,16 +67,19 @@ export function confirmPurchase(previous, entry) {
 }
 
 export function cash(row) {
-  if (!row.paid || row.review) return 0;
-  return (["Payment","Supplier refund"].includes(row.kind)?row.cents:-row.cents)-(row.fee||0);
+  if (!row.paid || row.review || row.personal || row.owner) return 0;
+  return (["Payment","Supplier refund","Income"].includes(row.kind)?row.cents:-row.cents)-(row.fee||0);
 }
 
 export function validateEntry(row) {
+  if(!!row.owner!==["Owner withdrawal","Owner contribution"].includes(row.kind))throw Error("Check owner transfer type.");
+  if(row.personal&&!["Expense","Purchase"].includes(row.kind))throw Error("Only purchases and expenses can be personally paid.");
+  if(row.splits?.length&&(!Array.isArray(row.splits)||row.splits.some(s=>!s.category?.trim()||!Number.isSafeInteger(s.cents)||s.cents<=0)||row.splits.reduce((sum,s)=>sum+s.cents,0)!==row.cents))throw Error("Invalid category split.");
   for(const date of [row.date,row.paid]){
     if(date && (!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||
       new Date(date).toISOString().slice(0,10)!==date)) throw Error("Invalid bookkeeping date.");
   }
-  if(!["Payment","Customer refund","Expense","Purchase","Supplier refund"].includes(row.kind) ||
+  if(!["Payment","Customer refund","Expense","Purchase","Supplier refund","Income","Owner contribution","Owner withdrawal"].includes(row.kind) ||
     typeof row.category!=="string" || !row.category.trim()) throw Error("Invalid bookkeeping category or transaction type.");
   for(const n of [row.cents,row.tax??0,row.fee??0]){
     if(!Number.isSafeInteger(n)||n<0) throw Error("Invalid transaction amount.");
@@ -179,8 +182,8 @@ export async function restoreDocuments(data,documents){
 // Signed amounts for the cash-based dashboard. Sales tax stays separate from revenue.
 export function cashBreakdown(row) {
   const net=cash(row);
-  if(!row.paid || row.review) return {revenue:0,expenses:0,net};
-  const direction=row.kind==="Payment"?1:row.kind==="Customer refund"?-1:0;
+  if(!row.paid || row.review || row.personal || row.owner) return {revenue:0,expenses:0,net};
+  const direction=["Payment","Income"].includes(row.kind)?1:row.kind==="Customer refund"?-1:0;
   const revenue=direction*(row.cents-(row.tax||0));
   const expenses=direction?(row.fee||0):-net;
   return {revenue,expenses,net};

@@ -209,16 +209,21 @@ All 60 tests passed. Chrome verified automatic saves, cancel and confirm recover
 
 ## Roadmap after Phase 23
 
-Phase 24 is verified. Phases 25–26 are planned. Phases 27–28 are proposals for prioritization. Deliver each phase independently. Record the verification date, tests, remaining limitations and status here after each phase.
+Phase 24 is verified. Phases 25–29 cover bookkeeping. The previous roadmap continues at Phase 30. Deliver each phase independently. Record the verification date, tests, remaining limitations and status here after each phase.
 
 | Phase | Status | Outcome |
 | --- | --- | --- |
 | 24. Business settings | Verified | Configure one maker’s identity, branding and quoting defaults without editing code. |
 | 24.5. Automated testing | Verified locally | Document current workflows, link requirements to executable cases, publish local coverage and prepare CI. |
-| 25. Customer portal | Planned | Share a specific quote revision and collect a decision online. |
-| 26. Analytics and forecasting | Planned | Use actual sales, costs and capacity to improve the monthly plan. |
-| 27. Cross-device sync | Proposed | Keep one workspace consistent across devices while retaining local access and backups. |
-| 28. Customer follow-up | Proposed | Manage repeat orders, reminders and consent-based outreach. |
+| 25. Bank imports | Synthetic checks passed | Accounts, statement previews and overlap review. |
+| 26. Matching | Local checks passed | Match payments and purchases, pair transfers and audit corrections. |
+| 27. Expense automation | Local checks passed | Rules, receipts, splits and personal spending. |
+| 28. Reconciliation | Local checks passed | Statement close, reporting and evidence exports. |
+| 29. Marketplace payouts | Planned | Batch settlements and integration assessment. |
+| 30. Customer portal | Planned | Share a specific quote revision and collect a decision online. |
+| 31. Analytics and forecasting | Planned | Use actual sales, costs and capacity to improve the monthly plan. |
+| 32. Cross-device sync | Proposed | Keep one workspace consistent across devices while retaining local access and backups. |
+| 33. Customer follow-up | Proposed | Manage repeat orders, reminders and consent-based outreach. |
 
 ## Phase 24 · Business profiles, branding and configurable settings
 
@@ -269,7 +274,40 @@ Phase 24 is verified. Phases 25–26 are planned. Phases 27–28 are proposals f
 - Fixed the dashboard expense dialog being hidden with the Bookkeeping page. Verified entry from both screens.
 - Added a pull-request workflow and local report generation. Remote CI has not run. Native file permissions, physical printing, external email delivery, assistive technology and full visual review remain manual. These cases cover the documented workflows without certifying every individual control or combination.
 
-## Phase 25 · Customer portal and online quote approval
+## Bookkeeping automation · December 16, 2026
+
+Extend the existing register, jobs, materials and backup flow. Keep imports local. Source lines are evidence, never automatic postings. Store amounts in integer cents. Keep supplier receipts, inventory movements and job payments independent. Each phase needs unit tests, disposable browser checks and updated requirements.
+
+## Phase 25 · Accounts and Chase CSV imports
+
+**Synthetic checks passed.** Add named checking and credit card accounts, import history, posting and transaction dates, signed amounts, source references and row provenance. Preview accepted, rejected and overlapping lines. Scope IDs to the account. Keep repeated purchases, quarantine ambiguous overlaps and test same-file retries, concurrent saves and restores. Validate against sanitized real checking and card exports when available.
+
+## Phase 26 · Matching and review inbox
+
+**Local checks passed.** Explain candidate amounts, account, direction, reference and date. Match supplier purchases and job payment events once. Pair card payments across accounts, approve only unique high-confidence proposals in bulk, retain correction history and support undo. Verify the $45 purchase, transfer and $75 deposit on a $225 job, including ambiguous alternatives.
+
+## Phase 27 · Expense automation and evidence
+
+**Local checks passed.** Add vendor rules, mixed-vendor review, category splits, refunds, personally paid expenses, owner contributions and withdrawals. Support quick receipt upload and manual review, suggest fields from readable evidence where possible. Flag missing receipts and recurring vendors. Verify exact allocations, no duplicate postings and unchanged physical inventory.
+
+## Phase 28 · Reconciliation and financial reporting
+
+**Local checks passed.** Add account and period filters, opening and closing balances with card-specific signs, unresolved lines and a close checklist. Separate cash movement, outstanding amounts and job profitability. Export the register, categories and linked documents for monthly and year-end preparation. Identify equipment and inventory. Test a full month, missing lines, clean restore and attachment contents.
+
+### Verification · December 16, 2026
+
+- Local Windows and Chrome run passed 80 Node tests and 43 browser scenarios. Estimated combined line reach was 90.35%. The banking module reached 97.83% and the new bank interface reached 91.36%.
+- Phase 25 used synthetic Chase layouts. Verified repeat files, account-scoped IDs, overlap review, invalid dates, preserved repeated purchases and conflicts. Real sanitized checking and credit exports remain outstanding.
+- Phase 26 paired a transfer without a second expense, linked a $75 deposit to a $225 order and retained the $150 balance after undo. Competing candidates were excluded from bulk approval.
+- Phase 27 checked mixed vendor rules, receipt storage, incorrect split rejection, exact allocation and exclusion of personal purchases from business cash.
+- Phase 28 checked both balance directions, an incorrect $5 difference and a balanced period. Restored linked records into a clean browser and compared attachment bytes. Distinct bank histories require separate full recovery. Remote CI was not run for these local changes.
+- See the [bookkeeping workflow](docs/BOOKKEEPING.md), [acceptance checks](docs/REQUIREMENTS.md) and [testing guide](docs/TESTING.md).
+
+## Phase 29 · Marketplace payouts and future integrations
+
+**Planned only.** Reconcile payout batches from Etsy, Shopify, Stripe and PayPal against orders, refunds, fees, tracked tax and net deposits. Verify multiple orders per payout, reversals and duplicate files. Evaluate live bank connections only after validating CSV reconciliation. Evaluate optional image OCR, subscription reminders and a dedicated equipment register.
+
+## Phase 30 · Customer portal and online quote approval
 
 **Planned.** The calculator currently runs on localhost. External customer links require a hosted service. Keep the calculator usable offline and make publishing an explicit action.
 
@@ -278,19 +316,19 @@ Phase 24 is verified. Phases 25–26 are planned. Phases 27–28 are proposals f
 3. Bring decisions into Quotes and jobs and Today. Acceptance must reserve inventory once. Revisions invalidate older approval links. Approval must never record a payment. Keep payment processing separate.
 4. Verify expired and revoked links, access isolation, repeat submissions, conflicting revisions and offline reconciliation. Confirm no internal pricing or other customer records are exposed. Use a test deployment before publishing real data.
 
-## Phase 26 · Business analytics and sales forecasting
+## Phase 31 · Business analytics and sales forecasting
 
-**Planned.** Extend the existing dashboard and Monthly plan. Local analytics can proceed independently if hosting decisions delay Phase 25.
+**Planned.** Extend the existing dashboard and Monthly plan. Local analytics can proceed independently if hosting decisions delay Phase 30.
 
 1. Compare periods by product, variant, customer and channel. Show sales, profit, margin, owner earnings per hour, quote conversion and repeat orders. Distinguish cash received, booked orders and completed jobs with actuals.
 2. Compare forecast and actual results. Suggest future quantities using historical demand and accepted work. Flag insufficient history and avoid counting accepted work twice.
 3. Model price, labor, materials, machine capacity and seasonal demand in editable scenarios. Show expected profit, cash needs, bottlenecks and restocking implications. Save scenarios separately from live prices and inventory.
 4. Reconcile results against bookkeeping and job costs for refunds, partial payments, cancellations and multi-product orders. Test empty periods and export the underlying figures.
 
-## Phase 27 · Cross-device sync
+## Phase 32 · Cross-device sync
 
 **Proposed.** Add optional authenticated workspace sync, offline editing, attachment transfer and conflict review. Keep automatic backups independent of sync. Verify simultaneous edits on two devices, interrupted connections and recovery without duplicate payments, stock movements or running timers.
 
-## Phase 28 · Customer follow-up and repeat sales
+## Phase 33 · Customer follow-up and repeat sales
 
 **Proposed.** Add private follow-up reminders, reorder shortcuts, purchase-history filters and editable email drafts. Separate order correspondence from marketing. Honor customer opt-in and unsubscribe status. Preview recipients and require explicit confirmation before sending. Verify withdrawn consent, duplicate addresses and cancelled orders.

@@ -7,7 +7,7 @@ export const legacy = {
 };
 export const contacts=["email","phone","address","website","social"];
 export const profile=data=>data.business??legacy;
-export const locked=data=>Boolean(data.currencyLocked || data.shopRates ||
+export const locked=data=>Boolean(data.bank?.lines?.length || data.currencyLocked || data.shopRates ||
   ["materials","products","quotes","plans","purchaseOrders","transactions"].some(k=>data[k]?.length));
 export const slug=p=>p.displayName.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"business";
 export function formatter(p,precision=2){

@@ -470,8 +470,76 @@
     <section id="books-view" class="panel" hidden aria-labelledby="books-heading">
       <div class="panel-heading"><h1 id="books-heading">Bookkeeping</h1><button id="book-add" class="primary primary-action">Record transaction</button></div>
       <p>Record payments on the job. Only reviewed, paid entries affect cash. Refunds reopen the job balance.</p>
+      <nav id="bank-tabs" class="actions" aria-label="Bookkeeping sections">
+        <button data-bank="overview">Overview</button>
+        <button data-bank="register" aria-pressed="true">Transactions</button>
+        <button data-bank="rules">Rules</button>
+        <button data-bank="inbox">Inbox</button>
+        <button data-bank="accounts">Accounts &amp; import</button>
+        <button data-bank="close">Reconciliation</button>
+      </nav>
+      <p id="bank-status" role="status"></p>
+      <section id="bank-overview" hidden>
+        <h2>Business overview</h2>
+        <p>Reviewed payments and expenses by payment date. Outstanding balances cover all open jobs. For job profit including labor, see Dashboard.</p>
+        <label>Report month<input id="bank-month" type="month"></label>
+        <div id="bank-summary"></div>
+        <button id="bank-package">Export filtered records and evidence</button>
+        <p class="hint">Uses the Transactions filters. Includes private supporting files in a JSON package. Store securely.</p>
+      </section>
+      <section id="bank-close" hidden>
+        <h2>Statement reconciliation</h2>
+        <p>Enter bank balances as shown. For cards enter the outstanding debt as a positive amount. Use posting dates for statement cutoffs.</p>
+        <form id="bank-period">
+          <div class="book-fields">
+            <label>Account<select name="account" required></select></label>
+            <label>Statement start<input name="from" type="date" required></label>
+            <label>Statement end<input name="to" type="date" required></label>
+            <label>Opening balance<input name="opening" type="number" required step="0.01"></label>
+            <label>Closing balance<input name="closing" type="number" required step="0.01"></label>
+          </div>
+          <div id="bank-comparison" aria-live="polite"></div>
+          <div class="actions"><button id="bank-finish" disabled>Save reconciliation</button><button id="bank-statement" type="button">Export statement CSV</button></div>
+        </form>
+        <h3>Prior reconciliations</h3>
+        <div id="bank-periods"></div>
+      </section>
+      <section id="bank-rules" hidden>
+        <h2>Vendor rules</h2><p>Suggestions require approval. Use mixed purchases for vendors that need manual categorization.</p>
+        <form id="bank-rule" class="actions">
+          <label>Description contains<input name="vendor" required maxlength="90"></label>
+          <label>Suggested category<input name="category" list="categories" maxlength="90"></label>
+          <label class="check-label"><input type="checkbox" name="mixed">Mixed purchases</label>
+          <button>Save rule</button>
+        </form>
+        <div id="bank-rule-list"></div>
+      </section>
+      <section id="bank-inbox" hidden><h2>Review activity</h2>
+        <label>Quick receipt · PDF or image<input id="bank-receipt" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"></label>
+        <p class="hint">Review the details before saving a new expense. For an existing transaction, attach evidence in Details.</p>
+        <div id="bank-evidence"></div><div id="bank-inbox-list"></div></section>
+      <section id="bank-accounts" hidden>
+        <h2>Bank accounts</h2>
+        <p>Import activity locally. Use a nickname without full account numbers. Amounts must already be in your workspace currency.</p>
+        <form id="bank-add" class="actions">
+          <label>Account nickname<input name="label" required maxlength="70" placeholder="Chase business"></label>
+          <label>Account type<select name="type"><option value="checking">Checking</option><option value="card">Credit card</option></select></label>
+          <button>Add account</button>
+        </form>
+        <h3>Import Chase activity</h3>
+        <div class="actions"><label>Import to<select id="bank-source"></select></label>
+          <label>Chase CSV<input id="bank-file" type="file" accept=".csv,text/csv"></label></div>
+        <p class="hint">Purchases and withdrawals appear as negative amounts. Check the signs before saving. Imports wait for review and do not change your register.</p>
+        <div id="bank-preview"></div>
+        <h3>Import history</h3><div id="bank-history"></div>
+      </section>
+      <section id="bank-register">
       <form id="book-filters" class="book-fields">
         <label>View<select name="view"><option>Register</option><option>Needs review</option><option>Month-end review</option></select></label>
+        <label>Account or method<input name="account" type="search" list="book-account-options"></label>
+        <datalist id="book-account-options"></datalist>
+        <label>Month<input type="month" name="month"></label>
+        <label>Reconciliation<select name="reconciliation"><option value="">All entries</option><option value="linked">Bank linked</option><option value="manual">Manually matched</option><option value="pending">Unmatched</option><option value="personal">Paid personally</option></select></label>
         <label>Cash activity<select name="metric"><option value="">All entries</option><option value="revenue">Revenue</option><option value="expenses">Expenses and fees</option><option value="net">Net cash flow</option></select></label>
         <label>From<input type="date" name="from"></label><label>Through<input type="date" name="through"></label>
         <label>Category<input name="category" type="search"></label><label>Vendor<input name="vendor" type="search"></label>
@@ -483,6 +551,7 @@
       <div id="statement" hidden><label>Statement net change ($)<input id="statement-net" type="number" step="0.01"></label><p id="statement-gap" role="status"></p></div>
       <div class="actions"><button id="book-csv">Export register CSV</button><button id="category-csv">Export category totals CSV</button></div>
       <p role="status" id="book-feedback"></p><div id="book-rows"></div>
+      </section>
     </section>
     <section id="saved-view" class="panel" hidden aria-labelledby="saved-heading">
       <h1 id="saved-heading">Quotes and jobs</h1>
@@ -711,7 +780,7 @@
       <dialog id="book-dialog" aria-labelledby="book-title"><form id="book-form">
         <h2 id="book-title">Record transaction</h2><div id="book-source"></div>
         <div class="book-fields">
-          <label>Type<select name="kind"><option>Expense</option><option>Purchase</option><option>Supplier refund</option><option>Customer refund</option><option disabled>Payment</option></select></label>
+          <label>Type<select name="kind"><option>Expense</option><option>Income</option><option>Owner contribution</option><option>Owner withdrawal</option><option>Purchase</option><option>Supplier refund</option><option>Customer refund</option><option disabled>Payment</option></select></label>
           <label>Category<input required name="category" list="categories"></label>
           <datalist id="categories"><option>Materials</option><option>Postage</option><option>Packaging</option><option>Equipment</option><option>Fees</option><option>Other</option></datalist>
           <label>Job<select name="job"></select></label><label>Vendor<input name="vendor"></label><label>Order number<input name="order"></label>
@@ -719,8 +788,10 @@
           <label>Total including tax ($)<input type="number" name="cents" required min=".01" step=".01"></label>
           <label>Tax included ($)<input type="number" name="tax" min="0" step=".01"></label>
           <label>Additional processing fee ($)<input type="number" name="fee" min="0" step=".01"></label>
-          <label>Account or method<input name="account"></label><label>Supporting documents<input type="file" name="files" multiple></label>
+          <label>Account or method<input name="account" list="book-account-options"></label><label>Supporting documents<input type="file" name="files" multiple></label>
         </div>
+        <label id="book-personal"><input type="checkbox" name="personal"> Paid personally · exclude from business account activity</label>
+        <label id="book-split">Category split (optional)<textarea name="splits" placeholder="Materials = 70&#10;Equipment = 30"></textarea></label>
         <label id="book-unpaid" hidden><input type="checkbox" name="unpaid"> Confirm invoice is unpaid</label>
         <label><input type="checkbox" name="matched"> Matched to statement</label>
         <p id="book-error" role="alert"></p>

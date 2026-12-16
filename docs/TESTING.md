@@ -39,6 +39,7 @@ A filtered run leaves the last complete report unchanged. A failed assertion, un
 
 | Suite | Rules to preserve |
 | --- | --- |
+| [Banking](../banking.test.mjs) | Synthetic checking and card formats, duplicate detection, transfer pairing, conflicts, deposit linking, correction history, rules, allocations and period reconciliation. |
 | [Books](../books.test.mjs) | Payment and refund accounting, supplier evidence, deliveries, duplicate reconciliation and supporting files. |
 | [Business](../business.test.mjs) | Legacy identity, private contacts, immutable issued documents, date and deposit defaults, currency safety, conflict handling and logo storage. |
 | [Calendar](../calendar.test.mjs) | Working days, delivery offsets, overrides, blockers, capacity and stale schedule protection. |
@@ -52,6 +53,10 @@ A filtered run leaves the last complete report unchanged. A failed assertion, un
 | [Purchasing](../purchasing.test.mjs) | Conservative restocking, open orders, partial receipts, compatible units and legacy data. |
 | [Reservations](../reservations.test.mjs) | Automatic holds, cancellations, adjustments, unit conversions and release without double counting. |
 | [Workspace](../workspace-store.test.mjs) | Legacy migration, conflicting writes, quota safety, merges, recovery retention, restore safety and folder verification. |
+
+### Bookkeeping checks
+
+Run `node --test banking.test.mjs books.test.mjs` and `node qa/run.mjs 'BANK|MATCH|EXPENSE|CLOSE'`. These cases use synthetic data. Compare real sanitized CSV headers, posting dates, signs, repeated charges and statement balances before marking Chase compatibility verified. The CLOSE test uses a disposable browser and compares recovered attachment bytes with the original file.
 
 ## Reading the report
 

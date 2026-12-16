@@ -14,6 +14,10 @@ Use Ctrl+C to stop the server. The browser app has no package dependencies. To r
 node examples/luggage-tag.mjs
 ```
 
+## Bookkeeping
+
+See the [bookkeeping guide](docs/BOOKKEEPING.md) for statement imports, matching, receipts, transfers, period close and evidence exports.
+
 ## Requirements and verification
 
 See [functionality and requirements](docs/REQUIREMENTS.md) for each user flow and its test ID. The [testing guide](docs/TESTING.md) covers local setup, focused runs, the coverage calculation and manual checks. Playwright is only needed for testing.
