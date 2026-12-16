@@ -537,3 +537,12 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 .bank-scroll {max-height:18rem;overflow:auto;margin:14px 0}
 .bank-scroll p,#bank-history p,.bank-card {border-top:1px solid var(--border);padding:12px 0;overflow-wrap:anywhere}
 .bank-card .actions,#books-view form {margin-block:10px}
+
+#extra-dialog {width:min(36rem,94vw); overflow-wrap:anywhere}
+#extra-form, #extra-lines {display:grid;gap:.75rem;grid-template-columns:minmax(0,1fr)}
+#extra-form :is(input,select,label) {min-width:0;max-width:100%}
+#extra-form p {margin:0}
+#extra-warning:not([hidden]) {display:block;color:var(--danger,#982f11)}
+#extra-history details, #extra-job-history details {padding:.6rem 0;overflow-wrap:anywhere}
+
+#undo-run {width:min(32rem,94vw);overflow-wrap:anywhere}

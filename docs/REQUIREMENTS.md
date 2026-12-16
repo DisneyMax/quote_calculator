@@ -74,3 +74,9 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 | MATCH | Link the two sides of a transfer and the deposit on a $225 job. Undo the deposit match. | A single $75 payment remains. The balance is $150 and the unlinked line returns to review. |
 | EXPENSE | Save a rule, split a debit and add a personally paid receipt. | Reject incorrect totals and retain personal evidence without affecting business cash. |
 | CLOSE | Link a card expense, compare a wrong and correct balance, export and restore. | A $5 gap blocks closing. A balanced statement and exact attachment bytes survive restore. |
+
+### Phase 28.5 · Unquoted production
+
+| Scenario | Steps | Required outcome |
+|---|---|---|
+| EXTRA | Add two complimentary keychains to an accepted job, post job usage, reload and record standalone waste. Cancel undo, then reverse waste and the linked run. | Stock moves from 20 to 18 to 17 to 16.5. Cancel leaves stock unchanged. Undo restores 17 then 19, retaining the original job deduction. Both runs show Undone after reload. Original quote stays unchanged and waste costs $0.50. |

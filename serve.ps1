@@ -6,6 +6,7 @@ $files = @{
     '/index.html' = 'index.html'
     '/styles.css' = 'styles.css'
     '/assets/dacha-craft-logo.jpg' = 'assets/dacha-craft-logo.jpg'
+    '/unquoted.mjs' = 'unquoted.mjs'
     '/banking.mjs' = 'banking.mjs'
     '/bank-ui.mjs' = 'bank-ui.mjs'
     '/business.mjs' = 'business.mjs'
