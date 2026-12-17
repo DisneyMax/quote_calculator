@@ -112,7 +112,7 @@ Use disposable browser profiles throughout. Record the browser, fixture, expecte
 **Verified December 15, 2026.** Dashboard is the default workspace. The financial cards open the source register or job filters. Today's priorities link to due production, pending shipments, overdue payments, low stock and bookkeeping review. Quick actions reuse the quote editor, payment flow, expense form and material library.
 
 - Month-to-date figures use reviewed cash events through today in local time. Revenue excludes collected sales tax and nets customer refunds. Expenses include processing fees and deduct supplier refunds. Net cash includes tax collected.
-- Outstanding balances include accepted and completed jobs across all dates. Deposits are considered due upon acceptance and remaining amounts upon completion. Only amounts outstanding after their due day are overdue. Unscheduled work remains in the calendar. Shipping counts jobs with at least one pending shipment due through today.
+- Outstanding balances include accepted and completed jobs across all dates. Phase 28.8 uses the due date on the recorded request for overdue calculations. Only amounts outstanding after their due day are overdue. Unscheduled work remains in the calendar. Shipping counts jobs with at least one pending shipment due through today.
 - 24 automated tests passed. Isolated Chrome verified the landing page, all nine links, quick actions, draft preservation, single and multiple outstanding jobs, and desktop and narrow layouts. A $225 order with a $100 payment, $25 refund and $13 expenses produced $75 revenue, $62 net cash and $150 outstanding. No live data was edited.
 
 ## Phase 12 · Automatic inventory reservations
@@ -226,6 +226,7 @@ Phase 24 is verified. Phases 25–29 cover bookkeeping. The previous roadmap con
 | 28.7C. Review navigation | Verified locally | Return to the originating material or advance through a filtered queue. |
 | 28.7D. Quick filters | Verified locally | Find unpaid work, packed shipments, unmatched bank activity and missing receipts. |
 | 28.7E. Contextual help | Verified locally | Open relevant guide sections without losing edits. |
+| 28.8. Collections tracking | Verified locally | Sent requests, terms, follow-up queues and reminder history. |
 | 29. Marketplace payouts | Planned | Batch settlements and integration assessment. |
 | 30. Customer portal | Planned | Share a specific quote revision and collect a decision online. |
 | 31. Analytics and forecasting | Planned | Use actual sales, costs and capacity to improve the monthly plan. |
@@ -396,6 +397,15 @@ Show active shortcuts with text and pressed state, combine with compatible searc
 ### Verification and status after each phase
 
 Add matching requirement IDs in docs/REQUIREMENTS.md and browser scenarios in qa/scenarios.mjs. Update docs/TESTING.md and the user guide. Run focused tests and npm run test:all using disposable browser profiles and synthetic documents. Check desktop and mobile layouts. For A–C also exercise backup/restore, attachment downloads and conflicting writes. Record the date, tests actually run, results, remaining gaps and roadmap status after each phase. Keep untested steps marked pending.
+
+## Phase 28.8 · Payment requests and collections tracking
+
+Verified locally December 17, 2026. All 104 Node tests and 56 Chrome scenarios passed with 87.91% combined line coverage. Collections run independently of production stages. One active request per order, with append-only sent and reminder records. A later confirmed request replaces the active collection target while retaining the original record. Payment events determine the outstanding amount, including partial payments and refunds. Unsent amounts never become overdue just because production has finished.
+
+- Payment terms default to immediate with 7, 14 and 30 day options. Each request can override the deadline. Follow-up dates stay internal.
+- Sent and reminder actions require manual confirmation. Drafts, downloads and previews have no delivery side effects. Existing records need no migration. No background email service is used.
+- Job filters, dashboard shortcuts and Today share the same status calculations. Payment requests never post income or change inventory.
+- Automated verification covers the deposit-to-completion workflow, reminder history, duplicate prevention, partial payments, refunds, new shipping charges and document privacy. See docs/TESTING.md.
 
 ## Phase 29 · Marketplace payouts and future integrations
 

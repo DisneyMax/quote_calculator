@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {monthToDate,contributesTo,paymentPriority} from "./books.mjs";
+import {monthToDate,contributesTo,collectionState,validateRequests} from "./books.mjs";
 import {emptyWorkspace,previewWorkspaceMerge} from "./workspace-store.mjs";
 import {dailyQueue,dueWork,planSchedule,triage} from "./calendar.mjs";
 
@@ -23,14 +23,39 @@ test("month to date reconciles reviews, fees, taxes, refunds and date boundaries
    assert.equal(monthToDate(filtered,today)[metric],totals[metric]);
  }
 });
-test("overdue amounts respect acceptance, partial deposit, completion and the current day",()=>{
- const due=(stage,completed)=>paymentPriority(stage,15000,3750,"2026-12-14",completed,today);
- assert.equal(due("sent").outstanding,false);
- assert.equal(due("accepted").overdue,3750);
- assert.equal(due("completed",today).overdue,3750);
- assert.equal(due("completed","2026-12-14").overdue,15000);
- assert.equal(paymentPriority("accepted",15000,0,"2026-12-14","",today).overdue,0);
- assert.equal(paymentPriority("completed",0,0,"","2026-12-14",today).outstanding,false);
+const request={sent:"2026-12-10",due:"2026-12-14",follow:today,amount:5000,paid:0,
+  email:"user@example.org",type:"Deposit",reminder:false};
+test("Only the unpaid requested portion goes overdue, including after a refund",()=>{
+  const due=(balance,stage="accepted",day=today)=>collectionState([request],stage,10000,balance,day);
+  assert.equal(due(10000,"accepted",request.due).overdue,0);
+  assert.equal(due(8000).overdue,3000);
+  assert.equal(due(8000).followup,true);
+  assert.equal(due(5000).unsent,false);
+  assert.equal(due(5000,"completed").unsent,true);
+  assert.equal(due(6000).requested,1000);
+  assert.equal(due(0).followup,false);
+  assert.equal(due(10000,"cancelled").outstanding,false);
+  assert.equal(collectionState([],"completed",10000,10000,today).overdue,0);
+});
+test("Adding shipping leaves the old request untouched until explicitly replaced",()=>{
+  const first={...request,type:"Full payment",amount:10000};
+  const state=collectionState([first],"completed",12000,11000,today);
+  assert.equal(state.overdue,9000);
+  assert.ok(state.unsent);
+  const next={...request,type:"Balance",sent:today,due:today,paid:1000,amount:11000};
+  const revised=collectionState([first,next],"completed",12000,11000,today);
+  assert.equal(revised.overdue,0);
+  assert.equal(revised.requested,11000);
+  assert.equal(revised.unsent,false);
+});
+test("Reminder history keeps the requested target and deadline across partial payments",()=>{
+  const reminder={...request,sent:today,reminder:true,paid:2000,amount:3000,follow:"2026-12-22"};
+  validateRequests([request,reminder]);
+  assert.equal(collectionState([request,reminder],"accepted",10000,8000,today).followup,false);
+  for(const change of [{amount:4000},{due:today},{sent:request.sent},{follow:"2026-02-30"},{email:"bad address"}])
+    assert.throws(()=>validateRequests([request,{...reminder,...change}]));
+  assert.throws(()=>validateRequests([reminder]));
+  assert.throws(()=>validateRequests([{...request,due:"2026-12-09"}]));
 });
 test("only unstarted work and pending shipments due through today appear",()=>{
  const plan={start:today,shipments:[{due:today},{due:"2026-12-14"},{due:"2026-12-16"},{due:today,status:"shipped"},{due:today,status:"delivered"}]};

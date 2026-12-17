@@ -36,3 +36,7 @@ Use **Bookkeeping** in the same browser profile and origin as your saved orders.
 ## Current limits
 
 The test data is synthetic. Verify a sanitized real export for each Chase account type before relying on the parser. A single import is limited to 3 MB and 5,000 rows. Browser storage quotas still apply. This release has no live bank connection, marketplace payout importer or image OCR.
+
+## Payment requests and collections
+
+A sent request records an amount, prior net payments, request type, recipient and dates on the order. Reminders retain its deadline and reduce the requested amount by intervening payments. The latest confirmed request sets the active target. History stays available on the job. Only recorded payments or refunds affect the cash register. Overdue totals use unpaid requested amounts, while outstanding balances include the whole accepted or completed order balance. No sent dates are inferred for older jobs.

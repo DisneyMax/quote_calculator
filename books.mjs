@@ -208,12 +208,42 @@ export function monthToDate(rows,today){
   return totals;
 }
 
-export function paymentPriority(stage,balance,depositRemaining,accepted,completed,today){
-  const outstanding=["accepted","completed"].includes(stage)&&balance>0;
-  const finalLate=stage==="completed" && completed && completed<today;
-  const depositLate=depositRemaining>0 && accepted && accepted<today;
-  const overdue=outstanding ? finalLate?balance:depositLate?Math.min(balance,depositRemaining):0 : 0;
-  return {outstanding,overdue};
+export function validateRequests(events=[]){
+  if(!Array.isArray(events))throw Error("Invalid payment request history.");
+  const day=s=>typeof s==="string"&&/^\d{4}-\d\d-\d\d$/.test(s)&&
+    Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+  let previous;
+  for(const event of events){
+    const {sent,due,follow,email,amount,paid,type,reminder}=event??{};
+    if(!day(sent)||!day(due)||!day(follow)||follow<sent||typeof reminder!=="boolean"||
+      !["Deposit","Balance","Full payment"].includes(type)||
+      !Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(paid)||paid<0||
+      !Number.isSafeInteger(amount+paid)||typeof email!=="string"||email.length>254||
+      (email&&!/^[^\s@,;?]+@[^\s@,;?]+$/.test(email))||
+      (previous&&sent<previous.sent)||(!reminder&&due<sent)||
+      (reminder&&(!previous||previous.due!==due||previous.type!==type||
+        previous.amount+previous.paid!==amount+paid||sent===previous.sent)))
+      throw Error("Check the request dates, recipient and amount. Only one reminder per day is allowed.");
+    previous=event;
+  }
+}
+
+// Events snapshot the amount already paid. Later payments reduce the requested
+// portion only, so a deposit never makes the whole order overdue.
+export function collectionState(events,stage,total,balance,today,deposit=0){
+  const last=events?.at(-1);
+  const paid=total-balance;
+  const outstanding=balance>0&&["accepted","completed"].includes(stage);
+  const tracked=outstanding||balance>0&&["ready","sent"].includes(stage);
+  const requested=tracked&&last?Math.max(0,Math.min(balance,last.amount+last.paid-paid)):0;
+  const waiting=outstanding&&stage!=="completed"&&
+    (last?.type==="Deposit"?paid>=last.amount+last.paid:!last&&deposit>0&&paid>=deposit);
+  const unsent=outstanding&&!waiting&&(!requested||
+    (requested<balance&&(stage==="completed"||last.type!=="Deposit")));
+  return {last,balance:outstanding?balance:0,outstanding,requested,unsent,
+    followup:requested>0&&last.follow<=today,
+    deadline:requested?last.due:"",deposit:last?.type==="Deposit",
+    overdue:requested&&last.due<today?requested:0};
 }
 
 export function receiptDate(source){

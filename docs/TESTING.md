@@ -111,3 +111,7 @@ Run `node qa/run.mjs "ITEMPHOTOS|DOCUMENT|PRICING|PHOTOS|MAIL"`. Check the singl
 ### Customer PDF export
 
 Run `node qa/run.mjs "LIFE|MAIL|PHOTOS|DOCUMENT"`. The test server uses the same offline renderer as serve.ps1. Compare downloaded PDFs byte for byte with decoded MIME attachments. Extract text and links using PDF.js for each customer document type. Verify the saved footer, product names, social link and absence of internal costs and browser addresses. Also test the PowerShell route on localhost with a disposable browser profile, since the test harness bypasses its process and origin checks.
+
+### Phase 28.8 collections
+
+Run `node --test dashboard.test.mjs` and `node qa/run.mjs "COLLECTIONS|DAILY|FIXED|MAIL|METRICS|PHOTOS"`. The mobile COLLECTIONS scenario sets seven-day terms, backdates a deposit request, checks the attached PDF, records partial payment, follows up on the remaining deposit and clears the final balance. Check that private controls are absent from the PDF, that the workflow stage is unchanged by sending, and that duplicate attempts are blocked. Unit cases cover added shipping, refunds, cancellation, invalid history and deadline boundaries. External mail delivery is manual.

@@ -64,6 +64,16 @@ Choose **Awaiting payment** for accepted and completed orders with a balance. **
 - **Collect payment.** Use **Record payment** for each deposit or partial payment. Check the remaining balance and use the receipt or payment-request preview as needed. Record refunds explicitly and review the resulting balance.
 - **Ship.** Review each destination, mark packing and shipment progress, and enter tracking details where available. For split shipments, update each one separately. If the customer owes additional shipping, use **Add shipping to the customer balance** and check the preview before saving.
 
+### Payment requests and reminders
+
+1. Choose **Settings → Payment terms**. The default is due immediately. You can also choose 7, 14 or 30 calendar days. Changing this setting affects future requests.
+2. In **Quotes and jobs**, choose **Preview payment request**. Before completion you can request a percentage or fixed deposit, or the outstanding balance. Completed jobs request the balance including added shipping.
+3. Check the recipient, sent date and due date. The email address is optional for other delivery methods. The next follow-up date is private. For an existing request you already delivered manually, set the original sent date and deadline.
+4. Send the document in your email app or deliver it another way. Return to the preview and click **Mark as sent**. This records your action. Downloads and drafts never mark requests as sent.
+5. Check **Dashboard** or **Today** for requests to send, awaiting payment, overdue payments and follow-ups due. A request is overdue the day after its due date. The outstanding orders filter includes accepted and completed jobs even before sending. Older jobs have no inferred sending history.
+6. Select **Send reminder** to prepare a reminder for just the unpaid requested amount. After sending, select **Mark reminder as sent**. The original deadline stays in place. Reminders default to another follow-up in seven days. Only one contact for the same request may be recorded per day.
+7. Choose **Record payment** after accepting the job. A partial payment reduces the request. When the deposit is covered, the balance waits for completion. If the amount changes, review the replacement prompt. Expand **Payment request history** to see past amounts, dates and recipients.
+
 ## Material library and purchasing
 
 Open an expense beside a material or a purchase in **Order history**. Save, cancel or press Escape to return to the same filtered library.

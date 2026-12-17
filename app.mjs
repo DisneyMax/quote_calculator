@@ -4,7 +4,7 @@ import {legacy,profile,locked,slug,formatter,contacts,published,identity,validat
 import {checkSteps,productionSteps,runningSteps,trackedMinutes,validateProduction,recordProduction,stepMillis,productionProgress} from "./production.mjs";
 import {reviewPrices,productInput,validateCatalog,updateProductUsage,catalogEstimate} from "./catalog.mjs";
 import {monthly} from "./forecast.mjs";
-import {monthToDate, contributesTo, cashBreakdown, paymentPriority, needsReview, confirmPurchase, attach, bundle, restoreDocuments, restoreSummary, verifyDocuments, documentBytes, paymentRows, balanceAfter, receiptDate, previewDocument, purchaseFor, materialPosting, receiptPlan, storeReceiptFiles, orderId, cash, validateEntry} from "./books.mjs";
+import {monthToDate, contributesTo, cashBreakdown, collectionState, validateRequests, needsReview, confirmPurchase, attach, bundle, restoreDocuments, restoreSummary, verifyDocuments, documentBytes, paymentRows, balanceAfter, receiptDate, previewDocument, purchaseFor, materialPosting, receiptPlan, storeReceiptFiles, orderId, cash, validateEntry} from "./books.mjs";
 import { dailyQueue, dueWork, triage, planSchedule, weeklyLoad, shiftDay, weekday } from "./calendar.mjs";
 import { recoveryPoints, recoverySetting, saveRecoverySetting, saveRecoveryPoint, readRecoveryPoint, writeFolderBackup, createWorkspaceStore, emptyWorkspace, previewWorkspaceMerge, reviewWorkspaceChanges, validateWorkspace, WorkspaceConflict, workspaceKey } from "./workspace-store.mjs";
 import { materialParts, fitsSlot, productResults, combineItems, firstItem, orderItem, validateOrder, itemResults, costComparison, jobEconomics, summarizeJobs, rankProducts, repeatPrice, advanceQuoteWorkflow, applyActualsToRecipe, calculateActualJob, calculateCutArea, calculateQuote, machineRate, quoteWorkflowStage, solvePrice } from "./quote.mjs";
@@ -111,6 +111,8 @@ async function persist(next, message, prepare) {
       }))throw Error("Stock or reservations may have changed in another tab. Reload and review production again.");
       if(profile(expected.data).currency!==profile(latest.data).currency) throw Error("The currency changed in another tab. Reload before saving.");
       if(next.bank!==expected.data.bank && (latest.raw!==expected.raw)) throw Error("Bank review changed in another tab. Reload before saving bank activity.");
+      if(next.quotes.some(q=>q.requests?.length&&q.requests.length!==expected.data.quotes.find(old=>old.id===q.id)?.requests?.length))
+        throw Error("Another tab changed the workspace. Reload and check payment history before recording this request.");
       const review = reviewWorkspaceChanges(expected.data, next, latest.data);
       if (!await confirmWorkspaceReapply(review)) throw error;
       for (const change of review.changes) {
@@ -2386,7 +2388,7 @@ function renderSavedQuotes() {
     const balance = paymentBalance(total, quotePayments(item));
     if(packed&&!packedDestinations(item,stage).length)continue;
     if (stageFilter && stageFilter !== stage || !match.includes(search)) continue;
-    if (["outstanding","overdue"].includes(paymentFilter) && !jobPaymentsDue(item,quoteDate())[paymentFilter]) continue;
+    if (["outstanding","overdue","requested","unsent","followup"].includes(paymentFilter) && !jobPaymentsDue(item,quoteDate())[paymentFilter]) continue;
     if (stage==="cancelled" && paymentFilter) continue;
     if (paymentFilter === "due" && (!item.final || balance <= 0)) continue;
     if (paymentFilter === "paid" && (!item.final || total <= 0 || balance !== 0)) continue;
@@ -2457,6 +2459,7 @@ function savedQuoteRow(item, stage, detail=false) {
   const more = element("details", null, "quote-more");
   const options = element("div", null, "actions");
   options.append(action("View internal estimate", internal));
+  const collection=jobPaymentsDue(item,quoteDate());
   const paymentActions = element("div", null, "quote-payment-actions");
   if (stage === "accepted" || stage === "completed") paymentActions.append(action("Schedule", () => editSchedule(item)));
   if (stage === "accepted" || stage === "completed") {
@@ -2473,6 +2476,7 @@ function savedQuoteRow(item, stage, detail=false) {
   }
   if (stage !== "cancelled" && stage !== "draft" && balance > 0) {
     paymentActions.append(action("Preview payment request", () => openPaymentRequest(item)));
+    if(collection.requested)paymentActions.append(action("Send reminder",()=>previewReminder(item)));
   }
   if (stage==="accepted" || stage==="completed") paymentActions.append(action("Add unquoted production",()=>openExtra(item.id)));
   if (canEditCompletedShipping(item)) {
@@ -2530,7 +2534,10 @@ function savedQuoteRow(item, stage, detail=false) {
   const values = [["Customer", item.input.customer?.name || "—"], ["Quote date", date],
     [item.additionalShippingCents ? "Order total with added shipping" : "Quote total", formatMoney(orderTotal)]];
   if (item.final && stage!=="cancelled") values.push(["Balance due", formatMoney(balance)]);
-  const late=jobPaymentsDue(item,quoteDate()).overdue;
+  const late=collection.overdue;
+  if(collection.requested){
+    values.push([collection.deposit?"Deposit requested":"Payment requested",formatMoney(collection.requested)],["Due",collection.deadline]);
+  }
   if(late) values.push(["Overdue", formatMoney(late)]);
   for (const [label, value] of values) {
     const fact = element("div");
@@ -2538,11 +2545,24 @@ function savedQuoteRow(item, stage, detail=false) {
     facts.append(fact);
   }
   const destinations=packedDestinations(item,stage);
-  const statuses = [quoteStageLabels[stage], destinations.length?"Ready to ship · "+destinations.map(s=>s.label).join(", "):"", activeRuns && activeRuns+" unquoted "+(activeRuns===1?"run":"runs"), productionProgress(item), item.input.customer?.reference,
+  const statuses = [quoteStageLabels[stage],
+    collection.unsent?(collection.requested?"New balance to request":"Request not sent"):"",
+    collection.requested&&(collection.last.reminder?"Reminder sent ":"Payment request sent ")+collection.last.sent,
+    collection.requested&&(collection.followup?"Follow-up due ":"Follow up ")+collection.last.follow,
+    collection.last?.type==="Deposit"&&!collection.requested&&stage==="accepted"&&"Deposit received", destinations.length?"Ready to ship · "+destinations.map(s=>s.label).join(", "):"", activeRuns && activeRuns+" unquoted "+(activeRuns===1?"run":"runs"), productionProgress(item), item.input.customer?.reference,
     stage==="cancelled" ? "Cancelled "+quoteDate(new Date(item.cancelledAt)) : item.final && balance > 0 ? (balance < orderTotal ? "Partially paid" : payments.length ? "Refunded" : "Unpaid") : item.final && orderTotal > 0 ? "Paid in full" : "",
     item.actualJob ? "Actuals recorded" : stage === "completed" && hasCosts ? "Actuals pending" : "",
     reservationStatus(item), item.stockRecordedAt ? "Stock usage recorded" : ""].filter(Boolean);
   identity.replaceChildren(title, facts, ...(statuses.length ? [element("p", statuses.join(" · "))] : []));
+  if(item.requests?.length){
+    const history=element("details",null,"request-history");
+    history.append(element("summary","Payment request history ("+item.requests.length+")"));
+    for(const event of [...item.requests].reverse()){
+      history.append(element("p",[event.type+(event.reminder?" reminder":" request"),formatMoney(event.amount),
+        "Sent "+event.sent,"Due "+event.due,"Follow-up "+event.follow,event.email||"No email recorded"].join(" · ")));
+    }
+    identity.append(history);
+  }
   if(reservesStock(item)){
     for(const need of jobNeeds(item).filter(n=>n.availability!=="enough")){
       identity.append(element("p",reservationWarning(need),"loss"));
@@ -3616,10 +3636,98 @@ async function savePaymentDocumentPhoto(target, {photo,size,productIndex=byId("p
   }
 }
 
+function previewReminder(item){
+  const state=jobPaymentsDue(item,quoteDate());
+  if(!state.requested)throw Error("This request is already covered.");
+  const total=orderPaymentTotal(item),balance=paymentBalance(total,quotePayments(item));
+  previewPaymentRequest(item,{reminder:true,dueNow:state.requested,
+    paid:total-balance,dueOnCompletion:balance-state.requested,
+    remainderLabel:quoteWorkflowStage(item)==="completed"||!state.deposit?"Balance outside this request":null});
+}
+
 function previewPaymentRequest(item, request) {
+  const today=quoteDate();
+  const last=item.requests?.at(-1);
+  const repeat=jobPaymentsDue(item,today).requested===request.dueNow;
+  const original=repeat&&item.requests.findLast(event=>!event.reminder);
+  const due=repeat?last.due:shiftDay(today,profile(workspace).paymentDays??0);
   previewCustomerQuote(orderPaymentInput(item.input, item.additionalShippingCents),
-    "saved-view", item.savedAt, false, null, { ...request, photo: item.paymentRequestPhoto, extraPhotos:item.paymentRequestExtraPhotos, photoSize:item.paymentRequestPhotoSize }, item);
+    "saved-view", item.savedAt, false, null, { ...request, sent:request.reminder?today:original?.sent||today,due,
+      email:last?.email||item.input.customer?.email||"",
+      photo: item.paymentRequestPhoto, extraPhotos:item.paymentRequestExtraPhotos, photoSize:item.paymentRequestPhotoSize }, item);
   receiptPhotoTarget = { id: item.id };
+}
+
+function setupCollection(item,request,refresh){
+  const form=byId("collection-form"),fields=form.elements;
+  const submit=byId("mark-request-sent"),status=byId("collection-status");
+  const today=quoteDate(),days=profile(workspace).paymentDays??0;
+  const initial=jobPaymentsDue(item,today),last=initial.last;
+  const reminder=!!request.reminder;
+  const type=reminder?last.type:request.dueOnCompletion?"Deposit":request.paid?"Balance":"Full payment";
+  const duplicate=!reminder&&initial.requested===request.dueNow;
+  const blocked=duplicate||reminder&&last.sent>=today;
+  for(const control of form.elements)control.disabled=false;
+  fields.sent.max=today;
+  fields.sent.min=duplicate?"":last?.sent||"";
+  fields.sent.value=request.sent;
+  fields.recipient.value=request.email;
+  fields.due.value=request.due;
+  fields.due.readOnly=reminder;
+  const defaultFollow=()=>fields.due.value===fields.sent.value&&fields.due.value?
+    shiftDay(fields.due.value,1):fields.due.value;
+  fields.follow.value=duplicate?last.follow:reminder?shiftDay(today,7):defaultFollow();
+  if(duplicate)for(const control of form.elements)control.disabled=true;
+  submit.textContent=reminder?"Mark reminder as sent":"Mark as sent";
+  submit.disabled=blocked;
+  status.textContent=duplicate?"Already requested. Use Send reminder from the job.":blocked?
+    "Already contacted today.":"After sending, record "+formatMoney(request.dueNow)+". This button does not send email.";
+  const sync=()=>{
+    fields.due.min=reminder?"":fields.sent.value;
+    fields.follow.min=fields.sent.value;
+    if(fields.sent.value&&fields.due.value){
+      request.sent=fields.sent.value;
+      request.due=fields.due.value;
+      request.email=fields.recipient.value.trim();
+      refresh();
+    }
+    const valid=form.checkValidity();
+    for(const id of ["download-customer-pdf","email-receipt-pdf","print-customer-quote","email-receipt"]){
+      const control=byId(id);
+      if(id==="email-receipt")control.hidden=!valid;
+      else control.disabled=!valid;
+    }
+  };
+  form.oninput=e=>{
+    if(e.target===fields.sent&&fields.sent.value&&!reminder)
+      fields.due.value=shiftDay(fields.sent.value,days);
+    if(!reminder&&(e.target===fields.due||e.target===fields.sent))fields.follow.value=defaultFollow();
+    sync();
+  };
+  sync();
+  form.onkeydown=e=>{if(e.key==="Enter"&&e.target!==submit)e.preventDefault()};
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(submit.disabled||blocked)return;
+    const current=workspace.quotes.find(q=>q.id===item.id);
+    const entry={type,reminder,sent:request.sent,due:request.due,follow:fields.follow.value,
+      email:request.email,amount:request.dueNow,paid:request.paid};
+    try{
+      if(!current||current.requests?.length!==item.requests?.length||
+        quoteWorkflowStage(current)!==quoteWorkflowStage(item)||
+        orderPaymentTotal(current)!==orderPaymentTotal(item)||
+        paymentBalance(orderPaymentTotal(current),quotePayments(current))!==initial.balance)
+        throw Error("Order changed. Reopen the request.");
+      const requests=[...(current.requests??[]),entry];
+      validateRequests(requests);
+      if(!reminder&&initial.requested&&!confirm("Replace the active request for "+formatMoney(initial.requested)+" with "+formatMoney(entry.amount)+"? Its history will be kept."))return;
+      submit.disabled=true;
+      await persist({...workspace,quotes:workspace.quotes.map(q=>q===current?{...q,requests}:q)});
+      if(receiptPhotoTarget?.id!==item.id)return;
+      for(const control of form.elements)control.disabled=true;
+      status.textContent=(reminder?"Reminder":"Payment request")+" recorded as sent · "+entry.sent;
+    }catch(error){status.textContent=error.message;submit.disabled=false}
+  };
 }
 
 function openPaymentRequest(item) {
@@ -3631,7 +3739,7 @@ function openPaymentRequest(item) {
   dialog.dataset.quoteId = item.id;
   paymentRequestForm.reset();
   const terms = item.input.depositTerms;
-  if (terms) {
+  if (terms && jobPaymentsDue(item,quoteDate()).balance>orderPaymentTotal(item)-depositSplit(orderPaymentTotal(item),terms).upfront) {
     paymentRequestForm.elements.namedItem("kind").value = terms.kind;
     paymentRequestForm.elements.namedItem(terms.kind).value = terms.amount / 100;
   }
@@ -3724,14 +3832,15 @@ paymentRequestForm.addEventListener("submit", safely(event => {
 
 function receiptEmailLink(input, quote, customer, payment, dateLabel, request, brand) {
   const formatMoney=formatter(brand);
+  if(request)customer={...customer,email:request.email};
   const email = typeof customer.email === "string" && /^[^\s@,;?]+@[^\s@,;?]+$/.test(customer.email)
     ? customer.email.split("@").map(encodeURIComponent).join("@") : "";
-  const kind = request ? "payment request" : `receipt ${payment.number}`;
+  const kind = request?.reminder?"payment reminder":request ? "payment request" : `receipt ${payment.number}`;
   const subject = `${brand.displayName} ${kind}${customer.reference ? " · " + customer.reference : ""}`.replace(/[\r\n]+/g, " ");
   const body = [
     customer.name ? `Hi ${customer.name},` : "Hello,",
     "",
-    request ? "Here is the outstanding balance for your "+brand.displayName+" order."
+    request?.reminder ? "A friendly reminder about the outstanding payment for your order." : request ? "Here is the outstanding balance for your "+brand.displayName+" order."
       : "Thank you for your payment. Here is your receipt from "+brand.displayName+".",
     customer.reference && `Quote reference: ${customer.reference}`,
     ...(input.items??[{...input,description:customer.description}]).flatMap(part=>[
@@ -3748,8 +3857,9 @@ function receiptEmailLink(input, quote, customer, payment, dateLabel, request, b
     `Order total (${brand.currency}): ${formatMoney(quote.customerTotalCents)}`,
     ...(request ? [
       `Payments already received (${brand.currency}): ${formatMoney(request.paid)}`,
-      `Due now (${brand.currency}): ${formatMoney(request.dueNow)}`,
-      ...(request.dueOnCompletion ? [`Due when the order is completed (${brand.currency}): ${formatMoney(request.dueOnCompletion)}`] : []),
+      "Payment due: "+dateLabel(request.due),
+      `${request.due>quoteDate()?"Amount requested":"Due now"} (${brand.currency}): ${formatMoney(request.dueNow)}`,
+      ...(request.dueOnCompletion ? [`${request.remainderLabel||"Due when the order is completed"} (${brand.currency}): ${formatMoney(request.dueOnCompletion)}`] : []),
     ] : [
       `Payment received (${brand.currency}): ${formatMoney(payment.cents)}`,
       `Balance after this payment (${brand.currency}): ${formatMoney(payment.balance)}`,
@@ -3780,9 +3890,12 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
     return row;
   };
   const metadata = [];
+  const requestDate=pair(request?.reminder?"Reminder date":"Request date",""),dueDate=pair("Payment due","");
+  const contact=pair("Email","");
   if (customer.name) metadata.push(pair("Prepared for", customer.name));
-  if (customer.email) {
-    const email=pair("Email",customer.email);
+  if (customer.email||request) {
+    const email=contact;
+    email.lastElementChild.textContent=customer.email||"";
     email.className="document-email";
     metadata.push(email);
   }
@@ -3790,7 +3903,7 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
   metadata.push(pair("Quote date", dateLabel(customer.issued)));
   if (customer.reference) metadata.push(pair("Quote reference", customer.reference));
   if (request) {
-    metadata.push(pair("Request date", dateLabel(quoteDate())));
+    metadata.push(requestDate,dueDate);
   } else if (payment) {
     metadata.push(pair("Payment number", String(payment.number)));
     metadata.push(pair("Paid on", dateLabel(payment.date)));
@@ -3841,8 +3954,9 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
     adjustments.push(pair("Payments already received ("+brand.currency+")", formatMoney(request.paid)),
       pair("Due now ("+brand.currency+")", formatMoney(request.dueNow)));
     adjustments.at(-1).classList.add("customer-total");
+    adjustments.at(-1).dataset.requestAmount="true";
     if (request.dueOnCompletion) {
-      adjustments.push(pair("Due when the order is completed ("+brand.currency+")", formatMoney(request.dueOnCompletion)));
+      adjustments.push(pair((request.remainderLabel||"Due when the order is completed")+" ("+brand.currency+")", formatMoney(request.dueOnCompletion)));
     }
   } else if (payment) {
     adjustments.push(
@@ -3872,7 +3986,7 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
   }));
   scope.hidden = !scope.childElementCount;
   byId("customer-quote-heading").textContent = input.items?"Order · "+input.items.length+" products":input.product;
-  byId("customer-document-type").textContent = request ? "Payment request"
+  byId("customer-document-type").textContent = request?.reminder?"Payment reminder":request ? "Payment request"
     : payment ? `Receipt ${payment.number}` : internal ? "Internal estimate" : "Customer quote";
   byId("customer-quote-footer").hidden = internal;
   const emailReceipt = byId("email-receipt");
@@ -3893,6 +4007,8 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
     const body=["Hello,","","Please find your quote for "+product+" attached.","Quote total: "+formatMoney(quote.customerTotalCents),customer.expiration&&"Valid through "+dateLabel(customer.expiration),"",brand.displayName,brand.footer].filter(v=>typeof v==="string").join("\r\n");
     emailReceipt.href="mailto:"+recipient+"?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body);
   }else emailReceipt.removeAttribute("href");
+  byId("collection-form").hidden=!request;
+  for(const id of ["download-customer-pdf","email-receipt-pdf","print-customer-quote"])byId(id).disabled=false;
   const editor=byId("request-description");
   const restore=byId("restore-request-description");
   byId("request-description-editor").hidden=!request;
@@ -3918,6 +4034,15 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
       const edited=input.items?{...input,items:parts.map((p,j)=>({...p,description:texts[j].trim()}))}:input;
       emailReceipt.href=receiptEmailLink(edited,quote,{...customer,description:texts[0].trim()},payment,dateLabel,request,brand);
     };
+    setupCollection(order,request,()=>{
+      contact.hidden=!request.email;
+      contact.lastElementChild.textContent=request.email;
+      requestDate.lastElementChild.textContent=dateLabel(request.sent);
+      dueDate.lastElementChild.textContent=dateLabel(request.due);
+      adjustments.find(row=>row.dataset.requestAmount).firstElementChild.textContent=
+        (request.due>quoteDate()?"Amount requested":"Due now")+" ("+brand.currency+")";
+      editor.oninput();
+    });
     restore.onclick=()=>{
       editor.value=parts[selector.selectedIndex].description??"";
       editor.oninput();
@@ -4234,6 +4359,7 @@ function validateWorkspaceRecords(data) {
     if(item.reservationOverrides!=null) reservationNeeds(item,data.materials);
     if(item.cancelledAt!=null && (!item.acceptedAt || item.completedAt || item.stockRecordedAt || !Number.isFinite(Date.parse(item.cancelledAt)))) throw Error("Invalid cancelled job.");
     if (item.schedule) planSchedule(item.schedule);
+    validateRequests(item.requests);
     validateQuotePhoto(item.paymentRequestPhoto);
     validateExtraPhotos(item.paymentRequestExtraPhotos,item.input);
     if (item.additionalShippingCents != null) orderPaymentTotal(item);
@@ -5609,16 +5735,12 @@ byId("add-selling").onclick=()=>{addSellingCost();updatePlan();byId("plan-costs"
 // Dashboard figures and their destination filters use the same eligibility rules.
 function jobPaymentsDue(item,today){
   const stage=quoteWorkflowStage(item);
-  if(!["accepted","completed"].includes(stage)) return {outstanding:false,overdue:0,balance:0};
+  if(stage==="draft"||stage==="cancelled")return {balance:0,outstanding:false,overdue:0};
   const total=orderPaymentTotal(item);
   const balance=paymentBalance(total,quotePayments(item));
   const upfront=item.input.depositTerms?
     depositSplit(calculateQuote(item.input).customerTotalCents,item.input.depositTerms).upfront:0;
-  const localDay=value=>value && Number.isFinite(Date.parse(value))?quoteDate(new Date(value)):"";
-  const accepted=localDay(item.acceptedAt), completed=localDay(item.completedAt);
-  const priority=paymentPriority(stage,balance,upfront-(total-balance),accepted,completed,today);
-  const deposit=Boolean(priority.overdue && !(stage==="completed" && completed && completed<today));
-  return {balance,...priority,deposit,deadline:priority.overdue?(deposit?accepted:completed):""};
+  return collectionState(item.requests,stage,total,balance,today,upfront);
 }
 
 function dashboardRegister(metric,today){
@@ -5635,6 +5757,7 @@ function dashboardRegister(metric,today){
 
 function dashboardJobs(filter){
   for(const id of ["saved-quote-stage","saved-quote-actuals","saved-quote-search"]) byId(id).value="";
+  byId("packed").setAttribute("aria-pressed","false");
   byId("saved-quote-payment").value=filter;
   showView("saved-view");
   byId("saved-quote-payment").focus();
@@ -5659,7 +5782,11 @@ function todayRow(task){
   const buttons=[];
   const details=[];
   let title;
-  if(kind==="production"){
+  if(kind==="unsent"){
+    title="Payment request to send";
+    details.push(formatMoney(task.amount)+" outstanding");
+    buttons.push(action("Preview payment request",()=>openPaymentRequest(item)));
+  }else if(kind==="production"){
     title=runningSteps(item).length?"Timer running":"In production";
     details.push(productionProgress(item));
   }else if(kind==="review"){
@@ -5673,8 +5800,10 @@ function todayRow(task){
   }else{
     details.push(date);
     if(kind==="payment"){
-      title=(task.deposit?"Deposit overdue":"Balance overdue")+" · "+formatMoney(task.amount);
-      buttons.push(action("Record payment",()=>{
+      title=(task.late?(task.deposit?"Deposit overdue":"Balance overdue"):task.deposit?"Deposit requested":"Payment requested")+" · "+formatMoney(task.amount);
+      if(task.followup)details.push("Follow-up due");
+      buttons.push(action("Send reminder",()=>previewReminder(item)));
+      if(["accepted","completed"].includes(quoteWorkflowStage(item)))buttons.push(action("Record payment",()=>{
         requestQuotePayment(item);
         quotePaymentForm.elements.namedItem("amount").value=(task.amount/100).toFixed(2);
         previewQuotePayment();
@@ -5703,16 +5832,23 @@ function renderToday(){
   const jobs=workspace.quotes.map(item=>({item,stage:quoteWorkflowStage(item),payment:jobPaymentsDue(item,today)}));
   const queue=dailyQueue(today,jobs,registerRows().filter(needsReview));
   const filter=byId("today-filter").value;
-  const tasks=queue.filter(t=>!filter||t.kind===filter);
+  const tasks=queue.filter(t=>{
+    if(filter==="followup")return t.followup;
+    if(filter==="requested")return t.kind==="payment";
+    if(filter==="payment")return t.late;
+    return !filter||t.kind===filter;
+  });
   const list=byId("today-list");
   list.replaceChildren();
   byId("today-count").textContent=tasks.length+" of "+queue.length+" tasks";
   if(!tasks.length) list.append(element("p",filter?"No matching tasks.":"No pending tasks in this period."));
   for(const [name,match] of [
+    ["Requests to send",t=>t.kind==="unsent"],
     ["In production",t=>t.kind==="production"],
     ["Overdue",t=>t.date && t.date<today],
     ["Due today",t=>t.date===today],
-    ["Coming up",t=>t.date>today],
+    ["Coming up",t=>t.date>today&&t.kind!=="payment"],
+    ["Awaiting payment",t=>t.kind==="payment"&&t.date>today],
     ["Bookkeeping review",t=>t.kind==="review"]
   ]){
     const rows=tasks.filter(match);
@@ -5733,17 +5869,19 @@ function renderDashboard(){
   const entries=registerRows();
   const totals=monthToDate(entries,today);
   let outstanding=0, lateAmount=0;
-  const starts=[],ships=[],late=[];
+  const starts=[],ships=[],late=[],unsent=[],requested=[],followup=[];
   for(const item of workspace.quotes){
     const stage=quoteWorkflowStage(item);
-    if(!["accepted","completed"].includes(stage)) continue;
     const due=jobPaymentsDue(item,today);
+    if(due.unsent)unsent.push(item);
+    if(due.requested)requested.push(item);
+    if(due.followup)followup.push(item);
     if(due.outstanding) outstanding+=due.balance;
     if(due.overdue){
       lateAmount+=due.overdue;
       late.push(item);
     }
-    if(!item.schedule) continue;
+    if(!item.schedule||!["accepted","completed"].includes(stage)) continue;
     const work=dueWork(stage,item.schedule,planSchedule(item.schedule),today);
     if(work.start) starts.push(item);
     if(work.shipments.length) ships.push(item);
@@ -5768,6 +5906,9 @@ function renderDashboard(){
   for(const [label,items,detail,run] of [
     ["Orders to start",starts,starts[0]?.input.product,()=>dashboardSchedule("start")],
     ["Orders to ship",ships,ships[0]?.input.product,()=>dashboardSchedule("ship")],
+    ["Requests to send",unsent,unsent[0]?.input.product,()=>dashboardJobs("unsent")],
+    ["Awaiting payment",requested,requested[0]?.input.product,()=>dashboardJobs("requested")],
+    ["Follow-ups due",followup,followup[0]?.input.product,()=>dashboardJobs("followup")],
     ["Overdue payments",late,formatMoney(lateAmount)+" overdue",()=>dashboardJobs("overdue")],
     ["Low stock",low,low[0]?.name,()=>{
       byId("material-search").value="";
@@ -5805,7 +5946,7 @@ byId("dashboard-material").onclick=()=>{
 byId("dashboard-payment").onclick=()=>{
   dashboardJobs("outstanding");
   const jobs=workspace.quotes.filter(item=>jobPaymentsDue(item,quoteDate()).outstanding);
-  if(jobs.length===1) requestQuotePayment(jobs[0]);
+  if(jobs.length===1)requestQuotePayment(jobs[0]);
   else byId("payment-filter-feedback").textContent="Choose Record payment on the matching order.";
   byId("payment-filter-feedback").hidden=jobs.length<2;
 };
@@ -6773,7 +6914,7 @@ function loadSettings(p,changed=false){
   uploadId++;
   byId("business-save").disabled=false;
   byId("brand-file").value="";
-  for(const k of Object.keys(legacy)) if(field(k)) field(k).value=p[k];
+  for(const k of Object.keys(legacy)) if(field(k)) field(k).value=p[k]??legacy[k];
   for(const k of contacts) field("show-"+k).checked=p.visible.includes(k);
   field("currency").disabled=locked(workspace);
   logoDraft=p.logo;
@@ -6782,7 +6923,7 @@ function loadSettings(p,changed=false){
 function readBusiness(){
   const p={...legacy,logo:logoDraft,visible:contacts.filter(k=>field("show-"+k).checked)};
   for(const k of Object.keys(legacy)) if(field(k))
-    p[k]=typeof legacy[k]==="number"?field(k).valueAsNumber:field(k).value.trim();
+    p[k]=k==="paymentDays"?Number(field(k).value):typeof legacy[k]==="number"?field(k).valueAsNumber:field(k).value.trim();
   if(!p.deposit) p.amount=0;
   validateBusiness(p);
   return p;
@@ -6813,7 +6954,7 @@ function sampleBusiness(changed=true){
     if(sample==="Payment request"){
       const paid=terms.depositTerms?split.upfront:0;
       if(paid)box.append(element("p","Example deposit received · "+fmt(paid)));
-      box.append(element("p","Due now · "+fmt(total-paid)+" "+p.currency));
+      box.append(element("p",(p.paymentDays?"Due in "+p.paymentDays+" days":"Due now")+" · "+fmt(total-paid)+" "+p.currency));
     }else if(terms.depositTerms||sample!=="Customer quote") box.append(element("p",
       (!terms.depositTerms?"Example with 50% deposit\n":"")+
       (sample==="Receipt"?"Received ":"Deposit due ")+fmt(split.upfront)+"\nDue on completion "+fmt(split.onCompletion)));

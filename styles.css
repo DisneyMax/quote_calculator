@@ -688,3 +688,10 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 }
 .guide-link:hover, .guide-link:focus-visible { color:var(--accent); }
 @media print { .guide-link { display:none } }
+
+#collection-form {flex:1 0 100%;min-width:0;padding-block:10px;border-block:1px solid var(--border)}
+#collection-form .fields {margin:0 0 10px}
+#collection-status, .request-history p {font-size:.9rem;color:var(--muted)}
+.request-history {margin-top:8px;overflow-wrap:anywhere}
+.request-history p {margin:6px 0}
+@media(max-width:560px){#collection-form .fields{grid-template-columns:1fr}}

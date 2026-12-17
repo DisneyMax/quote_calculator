@@ -38,7 +38,7 @@ async function checkCustomerPdf(p,expected){
     return result;
   },pdf.toString('base64'));
   assert.ok(info.text.replace(/\s+/g,' ').includes(expected),info.text);
-  assert.doesNotMatch(info.text,/localhost|Production costs|Internal estimate/);
+  assert.doesNotMatch(info.text,/localhost|Production costs|Internal estimate|Next follow-up|Mark as sent/);
   assert.ok(info.links.some(link=>link?.includes('instagram.com/dacha.craft')));
 }
 const run=(p,id)=>p.evaluate(async id=>{
@@ -1993,3 +1993,77 @@ scenario('ITEMPHOTOS','Check card placement and separate finished thumbnails by 
   await p.setViewportSize({width:375,height:900});
   assert.ok(await p.locator('.document-products').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
 });
+
+scenario('COLLECTIONS','Track deposits, reminders and final collections separately from job stage.',async p=>{
+  await nav(p,'settings');
+  await p.selectOption('#business-form [name=paymentDays]','7');
+  await p.click('#business-save');
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).business?.paymentDays===7);
+  await saveOrder(p);
+  const job=label=>action(p,'#saved-quotes',label);
+  const back=()=>p.click('#back-from-customer');
+  const pay=async amount=>{
+    await job('Record payment');
+    await fill(p,'quote-payment-form',{amount,method:'Cash'});
+    await p.locator('#quote-payment-form').evaluate(f=>f.requestSubmit());
+    await p.waitForSelector('#quote-payment-dialog',{state:'hidden'});
+  };
+  const mark=async()=>{
+    await p.click('#mark-request-sent');
+    await contains(p,'#collection-status','recorded as sent');
+    assert.ok(await p.isDisabled('#mark-request-sent'));
+  };
+  await job('Mark accepted');
+  await contains(p,'#saved-quotes','Request not sent');
+  await job('Preview payment request');
+  await p.selectOption('#payment-request-form [name=kind]','percent');
+  await fill(p,'payment-request-form',{percent:50});
+  await p.click('#preview-payment-request');
+  const today=await p.inputValue('#collection-form [name=sent]');
+  const day=n=>new Date(Date.parse(today)+n*86400000).toISOString().slice(0,10);
+  assert.equal(await p.inputValue('#collection-form [name=due]'),day(7));
+  await fill(p,'collection-form',{recipient:'buyer@example.test',sent:day(-8)});
+  await contains(p,'#customer-quote-meta','buyer@example.test');
+  assert.equal(await p.inputValue('#collection-form [name=due]'),day(-1));
+  await checkCustomerPdf(p,'Payment due');
+  assert.ok(!(await state(p)).quotes[0].requests);
+  assert.ok(await p.locator('#collection-form').evaluate(f=>f.scrollWidth<=f.clientWidth+1));
+  await mark();
+  await back();
+  await pay(20);
+  await contains(p,'#saved-quotes','Deposit requested');
+  await contains(p,'#saved-quotes','$30.00');
+  await nav(p,'dashboard');
+  await contains(p,'#dashboard-tasks','$30.00 overdue');
+  await nav(p,'today');
+  await p.selectOption('#today-filter','followup');
+  await contains(p,'#today-list','Deposit overdue');
+  await action(p,'#today-list','Send reminder');
+  await contains(p,'#customer-quote-totals','$30.00');
+  assert.ok(decodeURIComponent(await p.getAttribute('#email-receipt','href')).includes('payment reminder'));
+  await mark();
+  await back();
+  await nav(p,'quotes');
+  await job('Send reminder');
+  assert.ok(await p.isDisabled('#mark-request-sent'));
+  await back();
+  await pay(30);
+  await contains(p,'#saved-quotes','Deposit received');
+  await job('Mark completed');
+  await job('Preview payment request');
+  await mark();
+  await back();
+  await p.reload();
+  await nav(p,'quotes');
+  await job('Preview payment request');
+  assert.ok(await p.isDisabled('#mark-request-sent'));
+  await back();
+  await pay(50);
+  await contains(p,'#saved-quotes','Paid in full');
+  await p.click('.request-history summary');
+  await contains(p,'.request-history','buyer@example.test');
+  const log=(await state(p)).quotes[0].requests;
+  assert.deepEqual(log.map(e=>[e.type,e.amount,e.due]),[['Deposit',5000,day(-1)],['Deposit',3000,day(-1)],['Balance',5000,day(7)]]);
+  await p.selectOption('#saved-quote-payment','requested');
+  await contains(p,'#saved-quotes','No matching');
+},375);
