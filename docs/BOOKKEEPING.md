@@ -1,6 +1,14 @@
 # Local bookkeeping workflow
 
-Use **Bookkeeping** in the same browser profile and origin as your saved orders. Start with a JSON backup from Quotes and jobs. Imports, receipts and backups may contain private financial and customer information. Keep exported copies private.
+Use **Bookkeeping** in the same browser profile and origin as your saved orders. Start with a JSON backup from **Settings → Data & backup**. Imports, receipts and backups may contain private financial and customer information. Keep exported copies private.
+
+## Review supplier documents
+
+1. Open **Material library → Import materials** and select supported supplier PDFs. File selection only prepares a preview. Download the PDF from its row if you need to verify a value.
+2. Check each order, total, transaction date and payment evidence. Set a default account for the batch. An individual account overrides it. The calculator suggests the transaction date for a positive total explicitly marked paid. Edit it to the actual payment date.
+3. **Confirm purchases** saves the reviewed batch. Missing identifiers, incomplete payment details and conflicting evidence require review. Matching supplier and order numbers share a purchase. Repeated copies of the same file add nothing. A new attachment on an existing posting preserves the prior payment until reviewed. An order without a number is identified only by the exact PDF, so check for a related purchase before confirming.
+4. **Cancel purchase import** discards the pending bookkeeping preview. Material drafts have separate save and discard actions. Neither confirming purchases nor cancelling them receives stock. Use the purchase order for tracked deliveries.
+5. Check the material row for **Purchase recorded**, **Needs review** or **No expense recorded**. The first status means a record exists and can include an unpaid invoice. Open that record directly or use **Order history** to inspect a previous supplier order.
 
 ## Import one month
 

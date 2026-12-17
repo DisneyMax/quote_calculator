@@ -18,7 +18,7 @@ const server=createServer((req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   const file=path==='/'||routes.includes(path)||/^\/quotes\/[\w-]+$/.test(path)?'/index.html':path;
   if(!files.has(file)){res.writeHead(404).end();return}
-  res.setHeader('Content-Type',({'mjs':'text/javascript','html':'text/html','css':'text/css','jpg':'image/jpeg'})[file.split('.').pop()]);
+  res.setHeader('Content-Type',({'md':'text/plain','mjs':'text/javascript','html':'text/html','css':'text/css','jpg':'image/jpeg'})[file.split('.').pop()]);
   res.end(readFileSync('.'+file));
 });
 mkdirSync('test-results',{recursive:true});

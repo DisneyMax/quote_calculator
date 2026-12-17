@@ -95,3 +95,11 @@ Run `node --test unquoted.test.mjs` and `node qa/run.mjs "EXTRA|SLOTS"`. Verify 
 ### Automatic price checks
 
 Run `node --test catalog.test.mjs` and `node qa/run.mjs "PRICECHECK|CUT|REPRICE|RATES"`. Verify empty and custom-only recipes, missing materials, shop rate changes, saved costs, explicit review and cancellation, and unit conversions. The price checker also covers linked rates on additional products and split colors.
+
+### Supplier receipt preview and purchase status
+
+Run `node --test books.test.mjs workspace-store.test.mjs` and `node qa/run.mjs "RECEIPTS|RECEIPTCONFLICT|POSTING|MANUALCOST|PDF|BULK|MATERIALALIGN"`. The browser scenarios generate BuckleGuy PDFs in disposable profiles. Check the payment-account override, payment dates, unpaid and conflicting evidence, cancellation before attachment storage, double submission, failed writes, cross-tab conflicts and independent stock. Compare the downloaded PDFs byte for byte before and after a portable restore. Verify a manually recorded expense can be reopened and updated without duplication.
+
+### Phase 28.7C through E
+
+Run `node qa/run.mjs "POSTING|MANUALCOST|QUEUE|SHIP|MATCH|GUIDE"` in a disposable Chrome profile. Verify focus on return to the filtered library, failed-save recovery, the final review announcement, partial and full payment, Back navigation, shipment changes, attachment removal from Missing receipts, and Inbox matching. GUIDE checks the heading targets and opens new tabs with Enter on job, calendar, quote and transaction screens. The 2026-12-17 full run passed 102 Node tests and 54 Chrome scenarios. MATCH and QUEUE also passed separately after adding payment and storage-failure assertions.

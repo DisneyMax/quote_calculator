@@ -128,7 +128,7 @@ export function signed(row){
   return (['Payment','Supplier refund','Income','Owner contribution'].includes(row.kind)?row.cents:-row.cents)-(row.fee||0);
 }
 const gap=(a,b)=>Math.abs(Date.parse(a)-Date.parse(b))/86400000;
-const isOpen=l=>!l.link&&!l.ignored&&!l.possibleDuplicate;
+export const isOpen=l=>!l.link&&!l.ignored&&!l.possibleDuplicate;
 const transferHint=l=>/card (?:payment|pymt)|payment (?:to|thank)|autopay|automatic payment|chase credit|online payment/i.test(l.description+' '+l.type);
 export function proposals(data){
   const b=banking(data),open=b.lines.filter(isOpen);

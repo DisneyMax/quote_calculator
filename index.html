@@ -32,7 +32,7 @@
     <p id="workspace-revision-status" class="hint" role="status"></p>
     <section id="products-view" hidden aria-labelledby="catalog-heading">
       <div class="panel">
-        <div class="panel-heading"><h1 id="catalog-heading">Products</h1><button class="primary-action" id="catalog-new">New product</button></div>
+        <div class="panel-heading"><h1 id="catalog-heading">Products</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#products-and-reusable-recipes" aria-label="Help with Products and reusable recipes (opens in a new tab)">Help ↗</a><button class="primary-action" id="catalog-new">New product</button></div>
         <div class="fields">
           <label>Search products<input type="search" id="catalog-search" placeholder="Product, variant or SKU"></label>
           <label>Category<select id="catalog-category"></select></label>
@@ -45,7 +45,7 @@
       <div id="catalog-list"></div>
     </section>
     <section id="today-view" class="panel" hidden aria-labelledby="today-heading">
-      <div class="panel-heading"><h1 id="today-heading">Today</h1><time id="today-date"></time></div>
+      <div class="panel-heading"><h1 id="today-heading">Today</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#today" aria-label="Help with Today (opens in a new tab)">Help ↗</a><time id="today-date"></time></div>
       <div class="inline-controls">
         <label>Show tasks<select id="today-filter">
           <option value="">All tasks</option><option value="start">Production starts</option><option value="production">In production</option>
@@ -59,7 +59,7 @@
     </section>
     <section id="dashboard-view" aria-labelledby="dashboard-heading">
       <div class="panel-heading">
-        <h1 id="dashboard-heading">Business dashboard</h1>
+        <h1 id="dashboard-heading">Business dashboard</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#business-dashboard" aria-label="Help with Business dashboard (opens in a new tab)">Help ↗</a>
         <time id="dashboard-date"></time>
       </div>
       <section aria-labelledby="money-heading">
@@ -103,7 +103,7 @@
     </section>
     <div id="quote-view" hidden>
     <div class="page-heading">
-      <div><h1>Quote calculator</h1><p>Price an order from your materials, shop time, and selling costs.</p></div>
+      <div><h1>Quote calculator</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#quote-editor" aria-label="Help with Quote editor (opens in a new tab)">Help ↗</a><p>Price an order from your materials, shop time, and selling costs.</p></div>
       <div class="actions"><button type="button" id="new-quote" class="primary-action">New quote</button><details class="secondary-actions"><summary>More quote actions</summary><button type="button" id="load-sample">Load sample quote</button></details></div>
     </div>
     <form id="quote-form" class="layout">
@@ -296,7 +296,7 @@
     </form>
     </div>
     <section id="library-view" class="panel" hidden aria-labelledby="library-heading">
-      <h1 id="library-heading" tabindex="-1">Material library</h1>
+      <h1 id="library-heading" tabindex="-1">Material library</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#material-library-and-purchasing" aria-label="Help with Material library and purchasing (opens in a new tab)">Help ↗</a>
       <p class="hint">Accepted jobs reserve materials until you save actual usage. Available stock is what’s left for new orders. Low-stock alerts use the lower end of that range.</p>
       <div class="inline-controls">
         <label>Search materials<input id="material-search" type="search" placeholder="Name, supplier, or SKU"></label>
@@ -341,18 +341,27 @@
       </dialog>
       <details class="import-panel" id="material-import-panel">
         <summary>Import materials</summary>
-        <p class="hint">Choose a Rocky Mountain Leather Supply or BuckleGuy order confirmation, a BuckleGuy invoice, or a material CSV or JSON file. Review the rows and choose whether to update matching materials. Recognized PDF orders are saved to Bookkeeping for review even if you discard material drafts. CSV and JSON imports only affect the library.</p>
+        <p class="hint">Choose Rocky Mountain Leather Supply or BuckleGuy confirmations, BuckleGuy invoices, or material CSV or JSON lists. Review PDF purchases before posting them. Saving materials and receiving stock are separate steps.</p>
         <div class="actions">
-          <details>
-            <summary>Record paid supplier receipts automatically</summary>
-            <p class="hint">Set the account and actual payment date before importing receipts with the same payment details. Unclear or conflicting totals stay in Needs review.</p>
-            <label>Receipt payment account<input id="material-import-account" list="book-account-options"></label>
-            <label>Receipt payment date<input id="material-import-paid" type="date"></label>
-          </details>
           <label class="file-control">Order PDF, material CSV, or JSON<input id="material-import-files" type="file" accept=".pdf,.csv,.json" multiple></label>
           <button type="button" id="material-import-template">Download CSV template</button>
         </div>
         <p class="hint" id="material-import-status" role="status" hidden></p>
+        <section id="receipt-review" hidden aria-labelledby="receipt-review-title">
+          <h3 id="receipt-review-title">Review supplier purchases</h3>
+          <p class="hint">Check the supplier documents before confirming. Only clear payment evidence with a date and account can record a payment. Unresolved purchases go to Needs review.</p>
+          <fieldset id="receipt-fields">
+            <legend class="sr-only">Receipt details</legend>
+            <label>Default payment account<input id="material-import-account" list="book-account-options" placeholder="Applies unless overridden"></label>
+            <div id="receipt-rows"></div>
+            <div class="actions">
+              <button id="confirm-receipts" type="button" class="primary-action">Confirm purchases</button>
+              <button id="cancel-receipts" type="button">Cancel purchase import</button>
+            </div>
+          </fieldset>
+          <p id="receipt-feedback" role="status"></p>
+        </section>
+        <p id="receipt-result" role="status"></p>
         <div id="material-import-list" aria-busy="false"></div>
         <div class="actions" id="material-import-actions" hidden>
           <button type="button" id="save-material-import">Save imported materials</button>
@@ -420,7 +429,7 @@
       <div id="materials"></div>
     </section>
     <section id="rates-view" class="panel" hidden aria-labelledby="rates-heading">
-      <h1 id="rates-heading">Shop rates</h1>
+      <h1 id="rates-heading">Shop rates</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#shop-rates" aria-label="Help with Shop rates (opens in a new tab)">Help ↗</a>
       <p class="hint">New lines use current rates. Loading a saved recipe checks for changes automatically. Choose Check for price changes to review and apply updates to the open quote. Ready-to-send and issued quotes keep their saved rates unless you explicitly edit a ready-to-send quote.</p>
       <form id="shop-rates-form">
         <div class="fields">
@@ -447,7 +456,7 @@
       </form>
     </section>
     <section id="customers-view" class="panel" hidden aria-labelledby="customers-heading">
-      <h1 id="customers-heading">Customers</h1>
+      <h1 id="customers-heading">Customers</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#customers" aria-label="Help with Customers (opens in a new tab)">Help ↗</a>
       <div class="inline-controls">
         <label>Search customers<input id="customer-search" type="search" placeholder="Name, email, or phone"></label>
         <button type="button" id="open-customer-form" class="primary-action">Add customer</button>
@@ -476,8 +485,9 @@
       </details>
     </section>
     <section id="books-view" class="panel" hidden aria-labelledby="books-heading">
-      <div class="panel-heading"><h1 id="books-heading">Bookkeeping</h1><button id="book-add" class="primary primary-action">Record transaction</button></div>
+      <div class="panel-heading"><h1 id="books-heading">Bookkeeping</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#bookkeeping" aria-label="Help with Bookkeeping (opens in a new tab)">Help ↗</a><button id="book-add" class="primary primary-action">Record transaction</button></div>
       <p>Record payments on the job. Only reviewed, paid entries affect cash. Refunds reopen the job balance.</p>
+      <div class="actions quick"><button id="unmatched" aria-pressed="false">Unmatched activity</button><button id="missing" aria-pressed="false">Missing receipts</button><button id="clear-books">Clear filters</button></div>
       <nav id="bank-tabs" class="actions" aria-label="Bookkeeping sections">
         <button data-bank="overview">Overview</button>
         <button data-bank="register" aria-pressed="true">Transactions</button>
@@ -496,7 +506,7 @@
         <p class="hint">Uses the Transactions filters. Includes private supporting files in a JSON package. Store securely.</p>
       </section>
       <section id="bank-close" hidden>
-        <h2>Statement reconciliation</h2>
+        <h2>Statement reconciliation</h2><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#reconcile" aria-label="Help with Reconcile (opens in a new tab)">Help ↗</a>
         <p>Enter bank balances as shown. For cards enter the outstanding debt as a positive amount. Use posting dates for statement cutoffs.</p>
         <form id="bank-period">
           <div class="book-fields">
@@ -522,12 +532,12 @@
         </form>
         <div id="bank-rule-list"></div>
       </section>
-      <section id="bank-inbox" hidden><h2>Review activity</h2>
+      <section id="bank-inbox" hidden><h2>Review activity</h2><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#match" aria-label="Help with Match (opens in a new tab)">Help ↗</a>
         <label>Quick receipt · PDF or image<input id="bank-receipt" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"></label>
         <p class="hint">Review the details before saving a new expense. For an existing transaction, attach evidence in Details.</p>
         <div id="bank-evidence"></div><div id="bank-inbox-list"></div></section>
       <section id="bank-accounts" hidden>
-        <h2>Bank accounts</h2>
+        <h2>Bank accounts</h2><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#import" aria-label="Help with Import (opens in a new tab)">Help ↗</a>
         <p>Import activity locally. Use a nickname without full account numbers. Amounts must already be in your workspace currency.</p>
         <form id="bank-add" class="actions">
           <label>Account nickname<input name="label" required maxlength="70" placeholder="Chase business"></label>
@@ -552,8 +562,7 @@
         <label>From<input type="date" name="from"></label><label>Through<input type="date" name="through"></label>
         <label>Category<input name="category" type="search"></label><label>Vendor<input name="vendor" type="search"></label>
         <label>Customer<input name="customer" type="search"></label><label>Job<input name="product" type="search"></label>
-        <button type="reset">Clear filters</button>
-      </form>
+        </form>
       <p id="book-summary" role="status"></p>
       <button id="book-review-count" aria-controls="book-rows">Needs review</button>
       <div id="statement" hidden><label>Statement net change ($)<input id="statement-net" type="number" step="0.01"></label><p id="statement-gap" role="status"></p></div>
@@ -562,8 +571,9 @@
       </section>
     </section>
     <section id="saved-view" class="panel" hidden aria-labelledby="saved-heading">
-      <h1 id="saved-heading">Quotes and jobs</h1>
+      <h1 id="saved-heading">Quotes and jobs</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#quotes-jobs-production-and-shipping" aria-label="Help with Quotes jobs production and shipping (opens in a new tab)">Help ↗</a>
       <h2 class="sr-only" id="saved-quotes-heading" tabindex="-1">Job list</h2>
+      <div class="actions quick"><button id="awaiting" aria-pressed="false">Awaiting payment</button><button id="packed" aria-pressed="false">Ready to ship</button><button id="clear-jobs">Clear filters</button></div>
       <div class="fields" id="saved-quote-filters">
         <label>Search quotes and jobs<input id="saved-quote-search" type="search" placeholder="Product, customer, or reference"></label>
         <label>Stage<select id="saved-quote-stage"><option value="">All stages</option><option value="draft">Draft</option><option value="ready">Ready to send</option><option value="sent">Sent</option><option value="accepted">Accepted</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select></label>
@@ -575,32 +585,9 @@
       <div id="saved-quotes"></div>
       <h2>Monthly plans</h2>
       <div id="saved-plans"></div>
-      <details class="secondary-actions" id="data-backup">
-        <summary>Data &amp; backup</summary>
-        <section class="recovery-panel">
-          <h3>Automatic backups</h3>
-          <p id="recovery-status" class="hint" role="status"></p>
-          <p class="hint">After each save this browser keeps the latest 12 recovery points plus the latest copy from each of the last 7 backup days. Clearing site data can erase these copies. Backups include private customer information and supporting files.</p>
-          <div class="actions"><button id="backup-now">Back up now</button><button id="backup-folder">Choose backup folder</button><button id="backup-disconnect" hidden>Disconnect folder</button></div>
-          <p id="folder-status" class="hint" role="status">Optional folder backups update one JSON file per day in a private folder you choose. Reconnect if browser permission expires.</p>
-          <h3>Recover a workspace</h3>
-          <label>Browser recovery point<select id="recovery-list"></select></label>
-          <p id="recovery-counts" class="hint"></p>
-          <div class="actions">
-            <button id="download-point" disabled>Download copy</button>
-            <button id="recover-point" disabled>Review full restore</button>
-            <button id="download-damaged" hidden>Download previous raw records</button>
-          </div>
-          <label>Review a backup file for full replacement<input type="file" id="recover-file" accept=".json,application/json"></label>
-          <h3>Export or merge</h3>
-          <p class="hint">Import and merge keeps existing jobs, stock and payment history.</p>
-        </section>
-      <div class="actions"><button type="button" id="export-backup">Export JSON backup</button><label class="file-control">Choose backup to review<input id="import-backup" type="file" accept=".json,application/json"></label></div>
-        <p id="backup-feedback" class="hint" role="status"></p>
-      </details>
     </section>
     <section id="plan-view" class="panel" hidden aria-labelledby="plan-heading">
-      <div class="panel-heading"><h1 id="plan-heading">Monthly plan</h1><button type="button" id="new-plan">New plan</button></div>
+      <div class="panel-heading"><h1 id="plan-heading">Monthly plan</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#planning" aria-label="Help with Planning (opens in a new tab)">Help ↗</a><button type="button" id="new-plan">New plan</button></div>
       <div class="workspace-nav" role="group" aria-label="Monthly plan views">
         <a id="forecast-tab" href="/plan">Forecast</a>
         <a id="calendar-tab" href="/plan/calendar">Calendar</a>
@@ -640,7 +627,7 @@
       <div id="plan-result"></div>
       </div>
       <section id="calendar-panel" hidden>
-        <div class="panel-heading"><h2>Production calendar</h2><button id="calendar-today">Today</button></div>
+        <div class="panel-heading"><h2>Production calendar</h2><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#production-calendar" aria-label="Help with Production calendar (opens in a new tab)">Help ↗</a><button id="calendar-today">Today</button></div>
         <div class="book-fields" id="calendar-triage"></div>
         <div class="actions"><button id="prev-month" aria-label="Previous month">←</button><strong id="calendar-month" aria-live="polite"></strong><button id="next-month" aria-label="Next month">→</button></div>
         <div id="month-grid"></div>
@@ -746,7 +733,7 @@
       </article>
     </section>
   <section id="settings-view" class="panel" hidden>
-      <h1>Settings</h1>
+      <h1>Settings</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#first-time-setup" aria-label="Help with First-time setup (opens in a new tab)">Help ↗</a>
       <div class="business-layout">
       <form id="business-form">
         <h2>Business profile</h2>
@@ -783,10 +770,33 @@
         <label>Sample document<select id="sample-kind"><option>Customer quote</option><option>Deposit request</option><option>Receipt</option></select></label>
         <article class="panel" id="brand-preview"></article>
       </aside></div>
+      <details class="secondary-actions" id="data-backup">
+        <summary>Data &amp; backup</summary>
+        <section class="recovery-panel">
+          <h3>Automatic backups</h3>
+          <p id="recovery-status" class="hint" role="status"></p>
+          <p class="hint">After each save this browser keeps the latest 12 recovery points plus the latest copy from each of the last 7 backup days. Clearing site data can erase these copies. Backups include private customer information and supporting files.</p>
+          <div class="actions"><button id="backup-now">Back up now</button><button id="backup-folder">Choose backup folder</button><button id="backup-disconnect" hidden>Disconnect folder</button></div>
+          <p id="folder-status" class="hint" role="status">Optional folder backups update one JSON file per day in a private folder you choose. Reconnect if browser permission expires.</p>
+          <h3>Recover a workspace</h3>
+          <label>Browser recovery point<select id="recovery-list"></select></label>
+          <p id="recovery-counts" class="hint"></p>
+          <div class="actions">
+            <button id="download-point" disabled>Download copy</button>
+            <button id="recover-point" disabled>Review full restore</button>
+            <button id="download-damaged" hidden>Download previous raw records</button>
+          </div>
+          <label>Review a backup file for full replacement<input type="file" id="recover-file" accept=".json,application/json"></label>
+          <h3>Export or merge</h3>
+          <p class="hint">Import and merge keeps existing jobs, stock and payment history.</p>
+        </section>
+        <div class="actions"><button type="button" id="export-backup">Export JSON backup</button><label class="file-control">Choose backup to review<input id="import-backup" type="file" accept=".json,application/json"></label></div>
+        <p id="backup-feedback" class="hint" role="status"></p>
+      </details>
     </section>
   </main>
       <dialog id="book-dialog" aria-labelledby="book-title"><form id="book-form">
-        <h2 id="book-title">Record transaction</h2><div id="book-source"></div>
+        <h2 id="book-title">Record transaction</h2><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#record-income-and-spending" aria-label="Help with Record income and spending (opens in a new tab)">Help ↗</a><div id="book-source"></div>
         <div class="book-fields">
           <label>Type<select name="kind"><option>Expense</option><option>Income</option><option>Owner contribution</option><option>Owner withdrawal</option><option>Purchase</option><option>Supplier refund</option><option>Customer refund</option><option disabled>Payment</option></select></label>
           <label>Category<input required name="category" list="categories"></label>
@@ -803,7 +813,7 @@
         <label id="book-unpaid" hidden><input type="checkbox" name="unpaid"> Confirm invoice is unpaid</label>
         <label><input type="checkbox" name="matched"> Matched to statement</label>
         <p id="book-error" role="alert"></p>
-        <div class="actions"><button class="primary primary-action">Confirm transaction</button><button type="button" id="book-cancel">Cancel</button></div>
+        <div class="actions"><button class="primary primary-action">Confirm transaction</button><button id="book-next" hidden>Save and review next</button><button type="button" id="book-cancel">Cancel</button></div>
       </form></dialog>
   <dialog id="completed-shipping-dialog" aria-labelledby="completed-shipping-heading">
     <form id="completed-shipping-form">

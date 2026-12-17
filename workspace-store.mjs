@@ -145,9 +145,9 @@ export function createWorkspaceStore({ storage, locks, validate }) {
     return { raw, data: raw === null ? emptyWorkspace() : validate(unpackWorkspace(raw)) };
   }
 
-  async function save(expected, next) {
+  async function save(expected, next, prepare) {
     if (!locks?.request) throw new Error("Saving requires a browser that supports cross-tab locking. Open the calculator in a current browser on localhost.");
-    return locks.request(workspaceKey, { mode: "exclusive" }, () => {
+    return locks.request(workspaceKey, { mode: "exclusive" }, async () => {
       const current = read();
       if (current.data.revision !== expected.data.revision || current.raw !== expected.raw) {
         throw new WorkspaceConflict();
@@ -155,9 +155,11 @@ export function createWorkspaceStore({ storage, locks, validate }) {
       if(locked(current.data)&&profile(current.data).currency!==profile(next).currency) throw Error("Currency is locked.");
       const data = validate({ ...next, ...((locked(current.data)||locked(next))?{currencyLocked:true}:{}), version: workspaceVersion, revision: current.data.revision + 1 });
       const raw = serializeWorkspace(data);
+      const rollback=prepare?await prepare():null;
       try {
         storage.setItem(workspaceKey, raw);
       } catch (error) {
+        if(rollback)await rollback();
         if (error.name === "QuotaExceededError") {
           throw new Error("Browser storage is full. The change was not saved and existing records were preserved.");
         }

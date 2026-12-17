@@ -4,7 +4,7 @@ import {legacy,profile,locked,slug,formatter,contacts,published,identity,validat
 import {checkSteps,productionSteps,runningSteps,trackedMinutes,validateProduction,recordProduction,stepMillis,productionProgress} from "./production.mjs";
 import {reviewPrices,productInput,validateCatalog,updateProductUsage,catalogEstimate} from "./catalog.mjs";
 import {monthly} from "./forecast.mjs";
-import {monthToDate, contributesTo, cashBreakdown, paymentPriority, needsReview, confirmPurchase, attach, bundle, restoreDocuments, restoreSummary, verifyDocuments, documentBytes, paymentRows, balanceAfter, mergeOrder, orderId, cash, validateEntry} from "./books.mjs";
+import {monthToDate, contributesTo, cashBreakdown, paymentPriority, needsReview, confirmPurchase, attach, bundle, restoreDocuments, restoreSummary, verifyDocuments, documentBytes, paymentRows, balanceAfter, receiptDate, previewDocument, purchaseFor, materialPosting, receiptPlan, storeReceiptFiles, orderId, cash, validateEntry} from "./books.mjs";
 import { dailyQueue, dueWork, triage, planSchedule, weeklyLoad, shiftDay, weekday } from "./calendar.mjs";
 import { recoveryPoints, recoverySetting, saveRecoverySetting, saveRecoveryPoint, readRecoveryPoint, writeFolderBackup, createWorkspaceStore, emptyWorkspace, previewWorkspaceMerge, reviewWorkspaceChanges, validateWorkspace, WorkspaceConflict, workspaceKey } from "./workspace-store.mjs";
 import { materialParts, fitsSlot, productResults, combineItems, firstItem, orderItem, validateOrder, itemResults, costComparison, jobEconomics, summarizeJobs, rankProducts, repeatPrice, advanceQuoteWorkflow, applyActualsToRecipe, calculateActualJob, calculateCutArea, calculateQuote, machineRate, quoteWorkflowStage, solvePrice } from "./quote.mjs";
@@ -93,15 +93,16 @@ function notify(message) {
   status.textContent = message;
 }
 
-async function persist(next, message) {
+async function persist(next, message, prepare) {
   if (byId("workspace-status").dataset.storageBlocked) throw new Error("Storage is unavailable. Existing browser data was preserved.");
   const expected = workspaceSnapshot;
   pendingWorkspaceWrites++;
   try {
     try {
-      workspaceSnapshot = await store.save(expected, next);
+      workspaceSnapshot = await store.save(expected, next, prepare);
     } catch (error) {
       if (!(error instanceof WorkspaceConflict) || byId("workspace-conflict-dialog").open) throw error;
+      if(prepare)throw Error("Another tab changed the workspace. Reload and review the receipts again before saving.");
       const latest = store.read();
       const previousRuns=new Map(extraHistory(expected.data).map(({entry})=>[entry.id,entry]));
       if(extraHistory(next).some(({entry})=>{
@@ -275,7 +276,7 @@ function showView(id,fromHistory=false) {
   if(id==="today-view") renderToday();
   if(id==="dashboard-view") renderDashboard();
   if(id==="saved-view") renderSavedQuotes();
-  if (id === "books-view") {bankUI.show("register");renderBooks();}
+  if (id === "books-view") bankUI.resume();
   if (id === "plan-view" && !byId("calendar-panel").hidden) renderCalendar();
   if (id !== "customer-view") document.title = "Quote calculator | "+profile(workspace).displayName;
   const status = byId("workspace-status");
@@ -1312,7 +1313,6 @@ function renderWorkspace() {
   const materialRecord = item => {
     const controls = [
       action("Edit material", () => editMaterial(item)),
-      action(materialExpense(item) ? "View purchase or expense" : "Record expense", () => openMaterialExpense(item)),
       action("Duplicate material", () => duplicateMaterial(item)),
       action("Order material", () => startPurchase(item)),
       action("Delete material", () => requestMaterialDeletion(item)),
@@ -1331,6 +1331,7 @@ function renderWorkspace() {
     actions.append(...controls);
     more.append(label, actions);
     const row = record(item.name, "", [action("Record stock", () => openStockDialog(item)), more], item.photo);
+    row.dataset.materialId=item.id;
     const identity = row.querySelector(".record-identity > div");
     const unit = canonicalStockUnit(item.unit);
     identity.querySelector("p").textContent = [item.weight && item.weight + " oz", item.cut].filter(Boolean).join(" · ");
@@ -1381,9 +1382,28 @@ function renderWorkspace() {
       content.append(history);
     }
     const sources = materialSources(item);
+    const {entry,source,status}=materialPosting(workspace.transactions,item,sources);
+    const purchase=element("div",null,"material-posting");
+    purchase.dataset.state=!entry?"missing":needsReview(entry)?"review":"recorded";
+    const title=entry?(needsReview(entry)?"Review purchase":entry.kind==="Purchase"?"View purchase":"View expense"):"Record expense";
+    const open=action(title,()=>openMaterialExpense(item));
+    open.setAttribute("aria-label",title+" for "+item.name);
+    purchase.append(element("strong",status),open);
+    if(source?.order||entry?.order)purchase.insertBefore(element("span","Order #"+(source?.order||entry.order)),open);
+    content.append(purchase);
     if (sources.length) {
       const details = element("details", null, "material-source-details");
-      details.append(element("summary", "Order history"), ...sources.map(source => element("p", sourceSummary(source))));
+      details.append(element("summary", "Order history"), ...sources.map(origin=>{
+        const line=element("p",sourceSummary(origin));
+        const posting=purchaseFor(workspace.transactions,origin);
+        if(posting){
+          const link=action(needsReview(posting)?"Review purchase":"View purchase",()=>openMaterialExpense(item,posting));
+          link.dataset.postingId=posting.id;
+          link.setAttribute("aria-label",link.textContent+" · "+origin.vendor+" "+(origin.order||origin.date||""));
+          line.append(" ",link);
+        }
+        return line;
+      }));
       content.append(details);
     }
     return row;
@@ -1878,6 +1898,127 @@ function renderMaterialImports() {
   }));
 }
 
+let receipts=[],receiptSnapshot=null,postingReceipts=false;
+const receiptFields=byId("receipt-fields"),receiptAccount=byId("material-import-account");
+function refreshReceipts(){
+  const feedback=byId("receipt-feedback"),confirm=byId("confirm-receipts");
+  confirm.disabled=true;
+  try{
+    const plan=receiptPlan(workspace.transactions,receipts,receiptAccount.value);
+    const cards=byId("receipt-rows").children;
+    plan.rows.forEach(({posting,previous,action,duplicate},i)=>{
+      const card=cards[i];
+      const locked=!!previous||duplicate;
+      const account=card.querySelector("[data-account]"),paid=card.querySelector("[data-paid]");
+      account.disabled=paid.disabled=locked;
+      if(locked){
+        account.value=posting.account||"";
+        paid.value=posting.paid||"";
+      }else{
+        account.placeholder=receiptAccount.value.trim()||"Use default account";
+      }
+      const state=card.querySelector(".receipt-action");
+      state.textContent=action+(duplicate?" · no changes":needsReview(posting)?" · Needs review":" · record payment");
+      state.classList.toggle("loss",!duplicate&&needsReview(posting));
+      card.querySelector(".receipt-issue").textContent=duplicate?"":posting.issue||"";
+      if(previous&&!duplicate)card.querySelector(".receipt-issue").textContent+=" · Saved amount "+formatMoney(previous.cents);
+    });
+    const count=plan.changes.length;
+    const pending=plan.changes.filter(needsReview).length;
+    feedback.textContent=count?count+" purchase"+(count===1?"":"s")+" to save · "+pending+(pending===1?" needs":" need")+" review. Stock will not change.":"All documents already recorded. No purchases to save.";
+    confirm.disabled=!count;
+    receiptSnapshot=workspace;
+    return plan;
+  }catch(error){feedback.textContent=error.message;return null;}
+}
+
+function renderReceipts(){
+  const list=byId("receipt-rows");
+  list.replaceChildren();
+  byId("receipt-review").hidden=!receipts.length;
+  if(!receipts.length){
+    receiptAccount.value="";
+    receiptSnapshot=null;
+    return;
+  }
+  for(const doc of receipts){
+    const {source,file,blob}=doc,charges=source.charges??{};
+    const card=element("article",null,"receipt-card");
+    const title=element("div",null,"panel-heading");
+    title.append(element("strong",source.vendor+" · "+(source.order?"#"+source.order:"Missing order number")),
+      action("Download PDF",()=>download(file.name,"application/pdf",blob)));
+    const details=element("p",[file.name,source.document,"Transaction date · "+(receiptDate(source)||"Missing"),
+      charges.total==null?"Total missing · estimated "+formatMoney(doc.estimate):"Total · "+formatMoney(charges.total)].join(" · "));
+    const fields=element("div",null,"fields");
+    const account=element("input"),paid=element("input");
+    account.setAttribute("list","book-account-options");
+    account.dataset.account="";
+    account.value=doc.account??"";
+    account.oninput=()=>{doc.account=account.value.trim()?account.value:null;refreshReceipts();};
+    paid.type="date";
+    paid.dataset.paid="";
+    paid.value=doc.paid;
+    paid.oninput=()=>{doc.paid=paid.value;refreshReceipts();};
+    for(const [name,input] of [["Payment account",account],["Payment date",paid]]){
+      const label=element("label",name);
+      label.append(input);fields.append(label);
+    }
+    card.append(title,details,element("p",charges.evidence?"Payment evidence · "+charges.evidence:"No payment evidence found","hint"),
+      fields,element("strong","","receipt-action"),element("p","","hint receipt-issue"));
+    list.append(card);
+  }
+  refreshReceipts();
+}
+receiptAccount.oninput=refreshReceipts;
+byId("cancel-receipts").onclick=()=>{
+  receipts=[];
+  renderReceipts();
+  byId("receipt-result").textContent="Purchase import cancelled. Material drafts are separate.";
+};
+byId("confirm-receipts").onclick=async()=>{
+  if(postingReceipts||!receipts.length)return;
+  try{
+    const latest=store.read();
+    if(latest.raw!==workspaceSnapshot.raw){
+      if(pendingWorkspaceWrites||openQuote||openPlan||editingImport||!byId("material-form").hidden||
+         profile(workspace).currency!==profile(latest.data).currency||JSON.stringify(readQuote())!==savedEditorState)
+        throw Error("Another tab saved changes. Finish any open edits, then reload and select the receipts again.");
+      workspaceSnapshot=latest;
+      workspace=latest.data;
+      renderWorkspace();
+      renderMaterialImports();
+    }
+  }catch(error){
+    byId("receipt-feedback").textContent=error.message;
+    return;
+  }
+  const stale=receiptSnapshot!==workspace;
+  const plan=refreshReceipts();
+  if(!plan)return;
+  if(stale){
+    renderReceipts();
+    byId("receipt-feedback").textContent="The workspace changed. "+(plan.changes.length?"Check the refreshed actions and confirm again.":"All documents are already recorded.");
+    return;
+  }
+  if(!plan.changes.length)return;
+  postingReceipts=true;
+  receiptFields.disabled=true;
+  const picker=byId("material-import-files");
+  picker.disabled=true;
+  try{
+    await persist({...workspace,transactions:plan.transactions},"Supplier purchases saved.",()=>storeReceiptFiles(plan.files));
+    receipts=[];
+    renderReceipts();
+    byId("receipt-result").textContent="Saved "+plan.changes.length+" purchase"+(plan.changes.length===1?"":"s")+" · Needs review: "+plan.changes.filter(needsReview).length+". Inventory unchanged.";
+  }catch(error){
+    byId("receipt-feedback").textContent=error.message;
+  }finally{
+    postingReceipts=false;
+    receiptFields.disabled=false;
+    picker.disabled=false;
+  }
+};
+
 byId("material-import-files").addEventListener("change", async event => {
   const input = event.target;
   const files = Array.from(input.files);
@@ -1890,31 +2031,25 @@ byId("material-import-files").addEventListener("change", async event => {
   byId("material-import-list").setAttribute("aria-busy", "true");
   let added = 0;
   let repeated = 0;
-  const account = byId("material-import-account").value.trim();
-  const paid = byId("material-import-paid").value;
+  receiptFields.disabled=true;
+  byId("receipt-result").textContent="";
   const problems = [];
   try {
     for (const file of files) {
       try {
         const rows = await readMaterialImport(file);
         const source=rows[0]?.source;
-        if(source && orderId(source)){
-          const doc=await attach(file);
-          const existing=workspace.transactions.find(t=>t.kind==="Purchase" && orderId(t)===orderId(source));
-          let purchase = mergeOrder(existing, source, doc, rows.reduce((sum, row) => sum + (row.cost || 0), 0));
-          if (!existing && account && paid && source.charges?.evidence &&
-              source.charges.total > 0 && purchase.issue === "Confirm charges and payment evidence") {
-            purchase = confirmPurchase(null, { ...purchase, account, paid, issue: "" });
-            validateEntry(purchase);
-          }
-          if(existing!==purchase) await persist({...workspace, transactions:[...workspace.transactions.filter(t=>t!==existing),purchase]});
-          problems.push(source.vendor+" #"+source.order+" · "+(needsReview(purchase)?"Check purchase in Bookkeeping → Needs review.":"Purchase already recorded."));
+        if(source?.document&&source.vendor){
+          const doc=await previewDocument(file);
+          for(const row of rows)row.source.receiptId=doc.id;
+          const paid=source.charges?.evidence&&source.charges.total>0?receiptDate(source):"";
+          receipts.push({source,file:doc,blob:file,estimate:rows.reduce((sum,row)=>sum+(row.cost||0),0),paid});
           if(linkedPurchase(source)){
             problems.push("Matched purchase order. Receive materials under Purchase orders.");
             repeated+=rows.length;
             continue;
           }
-          if([...workspace.materials,...materialImports].some(m=>materialSources(m).some(s=>orderId(s)===orderId(source) && s.document!==source.document))){
+          if([...workspace.materials,...materialImports].some(m=>materialSources(m).some(s=>s.receiptId===doc.id||(orderId(source)&&orderId(s)===orderId(source)&&s.document!==source.document)))){
             repeated+=rows.length;
             continue;
           }
@@ -1936,8 +2071,8 @@ byId("material-import-files").addEventListener("change", async event => {
     problems.push("The importer could not load. Restart the local calculator server and refresh this page.");
   } finally {
     input.disabled = false;
-    byId("material-import-account").value = "";
-    byId("material-import-paid").value = "";
+    receiptFields.disabled=false;
+    renderReceipts();
     input.value = "";
     byId("material-import-list").setAttribute("aria-busy", "false");
     status.textContent = [`${added} drafts added.`, repeated ? `${repeated} order lines already imported or in review.` : "", ...problems]
@@ -2208,12 +2343,33 @@ function openSavedQuote(item, editReady = false, replacementConfirmed = false) {
   byId("product").focus();
 }
 
+function packedDestinations(item,stage){
+  return ["accepted","completed"].includes(stage)&&item.schedule
+    ?planSchedule(item.schedule).shipments.filter(s=>s.status==="packed"):[];
+}
+byId("awaiting").onclick=()=>{
+  const payment=byId("saved-quote-payment");
+  payment.value=payment.value==="outstanding"?"":"outstanding";
+  renderSavedQuotes();
+};
+byId("packed").onclick=()=>{
+  const button=byId("packed");
+  button.setAttribute("aria-pressed",String(button.getAttribute("aria-pressed")!=="true"));
+  renderSavedQuotes();
+};
+byId("clear-jobs").onclick=()=>{
+  byId("saved-quote-filters").querySelectorAll("input,select").forEach(f=>f.value="");
+  byId("packed").setAttribute("aria-pressed","false");
+  renderSavedQuotes();
+};
 function renderSavedQuotes() {
   const list = byId("saved-quotes");
   if(renderJobDetail(list)) return;
   const search = byId("saved-quote-search").value.trim().toLowerCase();
   const stageFilter = byId("saved-quote-stage").value;
   const paymentFilter = byId("saved-quote-payment").value;
+  byId("awaiting").setAttribute("aria-pressed",String(paymentFilter==="outstanding"));
+  const packed=byId("packed").getAttribute("aria-pressed")==="true";
   const actualsFilter = byId("saved-quote-actuals").value;
   const groups = Object.fromEntries(Object.keys(quoteStageLabels).map(stage => [stage, []]));
   for (const item of workspace.quotes) {
@@ -2222,6 +2378,7 @@ function renderSavedQuotes() {
     const match = [item.input.product, customer?.name, customer?.reference, customer?.email].join(" ").toLowerCase();
     const total = orderPaymentTotal(item);
     const balance = paymentBalance(total, quotePayments(item));
+    if(packed&&!packedDestinations(item,stage).length)continue;
     if (stageFilter && stageFilter !== stage || !match.includes(search)) continue;
     if (["outstanding","overdue"].includes(paymentFilter) && !jobPaymentsDue(item,quoteDate())[paymentFilter]) continue;
     if (stage==="cancelled" && paymentFilter) continue;
@@ -2374,7 +2531,8 @@ function savedQuoteRow(item, stage, detail=false) {
     fact.append(element("dt", label), element("dd", value));
     facts.append(fact);
   }
-  const statuses = [quoteStageLabels[stage], activeRuns && activeRuns+" unquoted "+(activeRuns===1?"run":"runs"), productionProgress(item), item.input.customer?.reference,
+  const destinations=packedDestinations(item,stage);
+  const statuses = [quoteStageLabels[stage], destinations.length?"Ready to ship · "+destinations.map(s=>s.label).join(", "):"", activeRuns && activeRuns+" unquoted "+(activeRuns===1?"run":"runs"), productionProgress(item), item.input.customer?.reference,
     stage==="cancelled" ? "Cancelled "+quoteDate(new Date(item.cancelledAt)) : item.final && balance > 0 ? (balance < orderTotal ? "Partially paid" : payments.length ? "Refunded" : "Unpaid") : item.final && orderTotal > 0 ? "Paid in full" : "",
     item.actualJob ? "Actuals recorded" : stage === "completed" && hasCosts ? "Actuals pending" : "",
     reservationStatus(item), item.stockRecordedAt ? "Stock usage recorded" : ""].filter(Boolean);
@@ -4214,6 +4372,7 @@ function productionPanel(job,editable){
 function renderJobDetail(list){
   const detail=location.pathname.startsWith("/quotes/");
   byId("saved-view").classList.toggle("job-detail",detail);
+  byId("packed").parentElement.hidden=detail;
   const heading=byId("saved-heading");
   heading.textContent="Quotes and jobs";
   if(!detail) return false;
@@ -4642,7 +4801,7 @@ byId("import-backup").addEventListener("change", async event => {
         await restoreDocuments(additionsOnly,documents);
         if(workspace!==current) throw Error("Workspace changed. Review the backup again.");
         const fresh=emptyEditor();
-        if((!fresh||materialImports.length)&&profile(current).currency!==profile(merge.next).currency) throw Error("Start a blank quote before changing currency.");
+        if((!fresh||materialImports.length||receipts.length)&&profile(current).currency!==profile(merge.next).currency) throw Error("Start a blank quote before changing currency.");
         await persist(merge.next);
         if(fresh) newQuote();
         byId("backup-feedback").textContent = "Backup merged. Added " + additions + " and updated " + selected.length + " records. "+receipt;
@@ -5032,20 +5191,29 @@ byId("save-capacity").addEventListener("click", safely(async () => {
 }));
 
 // Bookkeeping projects job events directly so they never need a second cash entry.
-function materialExpense(item) {
-  const order = orderId(item.source ?? materialSources(item).at(-1) ?? {});
-  return workspace.transactions.find(row => row.kind === "Purchase" && order && orderId(row) === order) ??
-    workspace.transactions.find(row => row.id === "material-expense:" + item.id);
-}
-
-function openMaterialExpense(item) {
-  const existing = materialExpense(item);
-  showView("books-view");
-  const source = item.source ?? materialSources(item).at(-1);
-  const timestamp = Date.parse(source?.date);
-  const date = Number.isFinite(timestamp) ? new Date(timestamp).toISOString().slice(0, 10) : "";
-  editBook(existing ?? { materialExpenseId: "material-expense:" + item.id, kind: "Expense",
-    category: "Materials", cents: item.cost, date, paid: date, vendor: source?.vendor, order: source?.order });
+function openMaterialExpense(item,historical){
+  const {entry,source}=materialPosting(workspace.transactions,item,materialSources(item));
+  const order=orderId(source??{});
+  const date=source?.document?receiptDate(source):receiptDate(source??{})||quoteDate();
+  // The library stays mounted with its search and stock filters unchanged.
+  const rows=()=>Array.from(document.querySelectorAll("[data-material-id]"));
+  const index=rows().findIndex(r=>r.dataset.materialId===item.id);
+  const y=window.scrollY;
+  byId("book-dialog").addEventListener("close",()=>{
+    const list=rows();
+    const row=list.find(r=>r.dataset.materialId===item.id)??list[Math.min(index,list.length-1)];
+    const prior=historical&&Array.from(row?.querySelectorAll("[data-posting-id]")??[]).find(b=>b.dataset.postingId===historical.id);
+    if(prior)prior.closest("details").open=true;
+    const target=prior||row?.querySelector(".material-posting button")||byId("material-search");
+    window.scrollTo(0,y);
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:"nearest"});
+  },{once:true});
+  editBook(historical??entry??{
+    materialExpenseId:order||"material-expense:"+item.id,kind:order?"Purchase":"Expense",
+    category:"Materials",cents:source?.charges?.total??item.cost,date,
+    paid:source?.document&&!source.charges?.evidence?"":date,vendor:source?.vendor,order:source?.order
+  });
 }
 
 function registerRows() {
@@ -5060,7 +5228,8 @@ function registerRows() {
 
 function bookEntries() {
   const filters=Object.fromEntries(new FormData(byId("book-filters")));
-  return registerRows().map(row=>{
+  const missing=byId("missing").getAttribute("aria-pressed")==="true";
+  return registerRows().filter(r=>!missing||(["Expense","Purchase"].includes(r.kind)&&!r.files?.length)).map(row=>{
     const job=workspace.quotes.find(j=>j.id===row.job);
     const sourceAccount=workspace.bank?.accounts.find(a=>a.id===row.bankLine?.account)?.label;
     return {...row,sourceAccount,customer:job?.input.customer?.name||"",product:job?.input.product||"",event:row.paid||row.date||""};
@@ -5105,7 +5274,7 @@ function renderBooks() {
     const review=needsReview(row);
     const evidence=row.reports?.map(r=>r.charges.evidence).filter(Boolean).join(" · ");
     const reason=review ? row.issue || (row.id?"Earlier payment needs verification":"Completed without payment history") : "";
-    if(row.id) buttons.push(action(!review?"Details":row.reports?"Confirm payment details":"Verify payment",()=>editBook(row)));
+    if(row.id) buttons.push(action(!review?"Details":row.reports?"Confirm payment details":"Verify payment",()=>editBook(row,review&&byId("book-filters").elements.view.value==="Needs review")));
     else buttons.push(action("Record payment",()=>requestQuotePayment(job)));
     if(row.id && review && !row.date) buttons.push(element("span","Missing date","loss"));
     if(!row.id) buttons.push(reviewUnpaid(job));
@@ -5124,7 +5293,11 @@ function renderBooks() {
   if(!rows.length) list.append(element("p","No entries in this view."));
 }
 
-function editBook(row={}) {
+function editBook(row={},queue=false) {
+  const advance=byId("book-next");
+  advance.hidden=!queue;
+  const ids=queue?bookEntries().filter(r=>r.id&&needsReview(r)).map(r=>r.id):[];
+  const start=ids.indexOf(row.id)+1;
   const initial=workspace;
   if(row.id)row={...row,...registerRows().find(record=>record.id===row.id)};
   const form=byId("book-form"), fields=form.elements, dialog=byId("book-dialog");
@@ -5163,6 +5336,7 @@ function editBook(row={}) {
   fields.splits.value=(row.splits??[]).map(s=>s.category+" = "+(s.cents/100).toFixed(2)).join("\n");
   fields.matched.checked=!!row.matched;
   fields.matched.disabled=!!row.bankLine;
+  if(row.reports&&!row.order)fields.order.disabled=false;
   const supplier=!!row.reports;
   byId("book-unpaid").hidden=!supplier;
   const syncPayment=()=>{
@@ -5190,7 +5364,8 @@ function editBook(row={}) {
   form.onsubmit=async e=>{
     e.preventDefault();
     const submit=form.querySelector("button.primary");
-    submit.disabled=true;
+    if(submit.disabled)return;
+    submit.disabled=advance.disabled=true;
     try{
       const files=[...(row.files||[])];
       for(const file of fields.files.files){
@@ -5231,13 +5406,28 @@ function editBook(row={}) {
         next.transactions=[...workspace.transactions.filter(t=>t.id!==row.id),kind==="Purchase"?confirmPurchase(row,entry):entry];
       }
       await persist(next,"Transaction saved.");
+      if(queue&&e.submitter===advance){
+        const pending=new Map(bookEntries().filter(r=>r.id&&needsReview(r)).map(r=>[r.id,r]));
+        const following=ids.slice(start).concat(ids.slice(0,start-1)).find(id=>pending.has(id));
+        const nextRow=pending.get(following)??pending.values().next().value;
+        if(nextRow){
+          editBook(nextRow,true);
+          byId("book-title").tabIndex=-1;
+          byId("book-title").focus();
+          return;
+        }
+        dialog.close();
+        byId("book-feedback").textContent="All filtered transactions reviewed. Unpaid jobs are reviewed separately.";
+        byId("book-review-count").focus();
+        return;
+      }
       dialog.close();
       const feedback=byId("dashboard-view").hidden?"book-feedback":"dashboard-feedback";
       byId(feedback).textContent=kind+" saved · "+formatMoney(amount("cents"));
     }catch(err){byId("book-error").textContent=err.message}
-    finally{submit.disabled=false}
+    finally{submit.disabled=advance.disabled=false}
   };
-  dialog.showModal();
+  if(!dialog.open)dialog.showModal();
 }
 byId("book-review-count").onclick=()=>{
   const view=byId("book-filters").elements.view;
@@ -5255,7 +5445,7 @@ byId("book-filters").oninput=event=>{
   renderBooks();
 };
 byId("book-filters").onsubmit=e=>e.preventDefault();
-byId("book-filters").onreset=()=>queueMicrotask(renderBooks);
+byId("book-filters").onreset=()=>{byId("missing").setAttribute("aria-pressed","false");queueMicrotask(renderBooks)};
 byId("statement-net").oninput=renderBooks;
 function exportBooks(categories){
   const rows=bookEntries().filter(r=>r.id);
@@ -6288,7 +6478,7 @@ function backupIssue(error){
   const message="Automatic backup needs attention. "+error.message;
   recoveryMessage.textContent=message;
   byId("backup-alert").hidden=false;
-  byId("backup-alert").textContent=message+" Open Quotes and jobs → Data & backup.";
+  byId("backup-alert").textContent=message+" Open Settings → Data & backup.";
 }
 
 function pointCounts(data){
@@ -6423,7 +6613,7 @@ async function initializeBackups(){
   if(workspaceSnapshot.raw!==null) queueBackup(workspace,"Opened workspace");
   if(byId("workspace-status").dataset.storageBlocked){
     byId("backup-alert").hidden=false;
-    byId("backup-alert").textContent="Workspace unreadable. Go to Quotes and jobs → Data & backup to review recovery points.";
+    byId("backup-alert").textContent="Workspace unreadable. Go to Settings → Data & backup to review recovery points.";
   }
 }
 
@@ -6557,7 +6747,7 @@ settings.onsubmit=async event=>{
   event.preventDefault();
   try{
     const business=readBusiness(), fresh=emptyEditor();
-    if(materialImports.length&&business.currency!==profile(workspace).currency) throw Error("Finish reviewing imported costs before changing currency.");
+    if((materialImports.length||receipts.length)&&business.currency!==profile(workspace).currency) throw Error("Finish reviewing imported costs before changing currency.");
     if(!fresh&&business.currency!==profile(workspace).currency) throw Error("Start a blank quote before changing currency.");
     await persist({...workspace,business});
     loadSettings(profile(workspace));

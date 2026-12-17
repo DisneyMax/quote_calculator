@@ -3,6 +3,9 @@ param([ValidateRange(1024, 65535)][int]$Port = 8765)
 $ErrorActionPreference = 'Stop'
 $files = @{
     '/' = 'index.html'
+    '/help.html' = 'help.html'
+    '/help.mjs' = 'help.mjs'
+    '/DACHA_CRAFT_CALCULATOR_USER_GUIDE.md' = 'DACHA_CRAFT_CALCULATOR_USER_GUIDE.md'
     '/index.html' = 'index.html'
     '/styles.css' = 'styles.css'
     '/assets/dacha-craft-logo.jpg' = 'assets/dacha-craft-logo.jpg'
@@ -30,6 +33,7 @@ foreach ($route in '/dashboard','/settings','/today','/products','/quote','/quot
     $files[$route] = 'index.html'
 }
 $types = @{
+    '.md' = 'text/plain; charset=utf-8'
     '.html' = 'text/html; charset=utf-8'
     '.css' = 'text/css; charset=utf-8'
     '.jpg' = 'image/jpeg'

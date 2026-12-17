@@ -90,7 +90,7 @@ The follow-ups below were implemented and verified in Edge.
 - [x] Start the plan with **Add an order type** and an actionable empty state. Show items per order × orders per month, monthly items, and the unit price or quote total.
 - [x] Group monthly costs and reserves. Show admin hours, rate, and calculated cost together. Keep savings and reserve bases visible.
 - [x] Lead with revenue, operating profit, cash remaining, and owner hours. Keep the detailed statement and compact hours breakdown below. Make **Save plan** primary and add **Create a monthly plan** to the empty Saved work section.
-- [x] Move JSON backup controls to **Data & backup** below daily work. Keep the browser-storage notice and show what the import will add, merge, or skip before applying it.
+- [x] Move JSON backup controls to **Settings → Data & backup**. Keep the browser-storage notice and show what the import will add, merge, or skip before applying it.
 
 **Acceptance:** Build a plan from one saved quote and verify item counts and cash totals. Restore a backup in a separate browser profile and confirm the preview matches the applied changes.
 
@@ -119,3 +119,7 @@ The follow-ups below were implemented and verified in Edge.
 | 2026-12-15 | Phase 4 | Verified | Verified ranged leather, unit-cost and stock previews, CSV review states, invalid-import recovery, atomic two-material stock deduction, and correcting job actuals without another deduction in Edge. Phase 3 browser checks also passed again. |
 | 2026-12-15 | Phase 5 | Verified | Verified machine cost breakdown, shop rate feedback, issued rate preservation, current rates on a repeat quote, duplicate email warning, customer receipt history, cleared repeat-order details, and consent-only CSV export in isolated Edge. |
 | 2026-12-15 | Phase 6 | Verified | Verified monthly item counts and revenue, profit, cash, and admin totals. Checked export, cancel, invalid backup handling, duplicate-ID preservation, and preview-to-restore counts in a separate empty Edge profile. Final regression passed payment, mobile pricing, recipe review, customer and internal PDF generation, inventory deductions, shop rates, and customer workflows. |
+
+## Phase 28.7 completion · December 17, 2026
+
+A through E passed local regression. Material expense editing preserves library context. Bookkeeping supports sequential review, and four shortcuts filter jobs and financial records. Sixteen Help links open local instructions in a separate tab. See the implementation plan for verification scope.

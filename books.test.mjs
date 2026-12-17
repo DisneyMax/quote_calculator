@@ -63,3 +63,65 @@ test("restore counts unique attachments and identifies the broken file before wr
  await assert.rejects(verifyDocuments(incoming,{[file.id]:"!"}),/Unreadable attachment.*Order.pdf/);
  await assert.rejects(verifyDocuments(incoming,{[file.id]:"YQ=="}),/Damaged attachment.*Order.pdf/);
 });
+
+import {receiptPlan,receiptDate} from "./books.mjs";
+function receipt(id,order="A",extra={}){
+  return {source:{vendor:"Studio",order,document:"Invoice",date:"2026-12-01",
+    charges:{subtotal:2000,total:2000,evidence:"Total paid $20.00"},receiptId:id.repeat(64),...extra},
+    file:{id:id.repeat(64),name:id+".pdf"},paid:"2026-12-01",estimate:2000};
+}
+test("Receipt preview groups orders, preserves account overrides and leaves the original register unchanged",()=>{
+  const first=receipt("a"),second={...receipt("b","B"),account:"Card",paid:"2026-12-02"};
+  const old=[];
+  const plan=receiptPlan(old,[first,second,first],"Bank");
+  assert.equal(old.length,0);
+  assert.deepEqual(plan.changes.map(r=>[r.account,r.paid,cash(r)]),[["Bank","2026-12-01",-2000],["Card","2026-12-02",-2000]]);
+  assert.equal(plan.files.length,2);
+  assert.equal(receiptPlan(plan.transactions,[second,first]).changes.length,0);
+  assert.equal(receiptDate({date:"2026-02-31"}),"");
+});
+test("Missing and conflicting evidence stays in review, even within one batch",()=>{
+  for(const doc of [receipt("a","A",{charges:{total:2000}}),receipt("a","A",{date:""}),receipt("a",""),
+    receipt("a","A",{charges:supplierSummary(["Total $21.00","Total paid $20.00"])})]){
+    const row=receiptPlan([],[doc],"Card").changes[0];
+    assert.ok(needsReview(row));
+    assert.equal(cash(row),0);
+  }
+  assert.equal(receiptPlan([],[receipt("a",""),receipt("b","")]).changes.length,2);
+  for(const second of [{...receipt("b"),account:"Other"},receipt("b","A",{charges:{total:3000}})]){
+    const plan=receiptPlan([],[receipt("a"),second],"Bank");
+    assert.equal(plan.changes.length,1);
+    assert.match(plan.changes[0].issue,/conflict/i);
+    assert.equal(cash(plan.changes[0]),0);
+  }
+});
+test("Later invoice preserves posted amount, account, match and downloadable references",()=>{
+  const saved=receiptPlan([],[receipt("a","A",{document:"Confirmation"})],"Bank").changes[0];
+  saved.matched=true;
+  const invoice=receipt("b","A",{charges:{total:3000}});
+  const plan=receiptPlan([saved],[invoice],"Card");
+  const [next]=plan.transactions;
+  assert.equal(plan.transactions.length,1);
+  assert.equal(next.files.length,2);
+  assert.equal(saved.files.length,1);
+  assert.ok(next.matched&&next.pendingEvidence);
+  assert.equal(next.account,"Bank");
+  assert.equal(cash(next),-2000);
+  assert.equal(receiptPlan(plan.transactions,[invoice]).changes.length,0);
+});
+
+import {materialPosting,purchaseFor} from "./books.mjs";
+test("Material status follows the current order and vendor, without reusing an unrelated expense",()=>{
+  const one=receipt("a","1"),two=receipt("b","2"),other=receipt("c","2",{vendor:"Other"});
+  const entries=receiptPlan([],[one,two,other],"Bank").transactions;
+  const item={id:"strap",source:two.source};
+  const history=[two.source,one.source];
+  assert.equal(materialPosting(entries,item,history).entry,entries[1]);
+  assert.equal(purchaseFor(entries,other.source),entries[2]);
+  assert.equal(purchaseFor(entries,one.source),entries[0]);
+  entries[1].pendingEvidence=true;
+  assert.equal(materialPosting(entries,item,history).status,"Needs review");
+  const manual={id:"material-expense:strap",kind:"Expense"};
+  assert.equal(materialPosting([entries[0],manual],item,history).status,"No expense recorded");
+  assert.equal(materialPosting([manual],{id:"strap"},[]).status,"Purchase recorded");
+});
