@@ -520,7 +520,8 @@ async function material(p){
 }
 scenario('ROUTES','Every navigation link must open directly, survive refresh and display one matching workspace at phone and desktop widths.',async p=>{
   const links=await p.locator('[data-view]').evaluateAll(nodes=>nodes.map(n=>[n.pathname,n.dataset.view]));
-  assert.ok(links.length>=11);
+  assert.equal(links.length,10);
+  assert.ok(!links.some(([path])=>path==='/today'));
   for(const width of [375,1366]){
     await p.setViewportSize({width,height:850});
     for(const [path,id] of links){
@@ -534,6 +535,14 @@ scenario('ROUTES','Every navigation link must open directly, survive refresh and
   await p.waitForSelector('#settings-view');
   await p.goBack();
   await p.waitForSelector('#plan-view');
+  await p.goto('/today');
+  await p.waitForURL('**/dashboard#action-center');
+  await p.waitForSelector('#action-center');
+  assert.ok(await p.locator('#action-center').evaluate(h=>h===document.activeElement));
+  await p.click('.calendar-shortcut');
+  await p.waitForSelector('#calendar-panel');
+  await p.goBack();
+  await p.waitForSelector('#action-center');
 });
 scenario('STOCK','Create weighted leather. Find zero stock, record a half-unit receipt, check search, duplicate and delete only the copy.',async p=>{
   await material(p);
@@ -718,7 +727,7 @@ scenario('TIMER','Add a production step, run and pause its timer from another pa
   await p.waitForSelector('#work-dialog',{state:'hidden'});
   await contains(p,'#job-production','Edge paint');
   await button(p,'Start');
-  await nav(p,'today');
+  await nav(p,'dashboard');
   await p.click('#active-timers button');
   await p.waitForSelector('#active-timers',{state:'hidden'});
   await nav(p,'quotes');
@@ -808,7 +817,7 @@ scenario('DAILY','Use dashboard shortcuts, locate an outstanding order in the da
   await p.click('#finalize-quote');
   await action(p,'#saved-quotes','Mark accepted');
   await action(p,'#saved-quotes','Mark completed');
-  await nav(p,'today');
+  await nav(p,'dashboard');
   await contains(p,'#today-list','Studio wallet');
   await nav(p,'quotes');
   await action(p,'#saved-quotes','Record actuals');
@@ -1089,7 +1098,7 @@ scenario('SHIP','Move a packed shipment from Today to shipped, retain tracking a
   await p.click('#calendar-today');
   assert.equal(await p.innerText('#calendar-month'),month);
   await p.locator('#calendar-jobs button').first().click();
-  const date=await p.locator('#today-date').getAttribute('datetime')||await p.inputValue('#quote-issued');
+  const date=await p.locator('#dashboard-date').getAttribute('datetime')||await p.inputValue('#quote-issued');
   await p.fill('[data-deadline=delivery]',date);
   await p.fill('[data-deadline=ship]',date);
   await p.selectOption('#shipment-dates select','packed');
@@ -1100,8 +1109,8 @@ scenario('SHIP','Move a packed shipment from Today to shipped, retain tracking a
   await p.click('#packed');
   await p.click('#awaiting');
   await contains(p,'#saved-quotes','Ready to ship');
-  await nav(p,'today');
-  await p.selectOption('#today-filter','ship');
+  await nav(p,'dashboard');
+  await p.click('#dashboard-tasks [data-filter=ship]');
   await contains(p,'#today-list','Studio wallet');
   await action(p,'#today-list','Edit schedule');
   await p.selectOption('#shipment-dates select','shipped');
@@ -1664,7 +1673,7 @@ scenario('BOOKALIGN','Keep bookkeeping actions aligned for short and wrapping pr
     for(const label of ['Mark accepted','Mark completed'])await action(p,'#saved-quotes',label);
     await p.waitForFunction(name=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).quotes.some(q=>q.input.product===name&&q.completedAt),name);
   }
-  for(const [path,selector] of [['today','#today-list [data-task=review]'],['bookkeeping','#book-rows .record']]){
+  for(const [path,selector] of [['dashboard','#today-list [data-task=review]'],['bookkeeping','#book-rows .record']]){
     await nav(p,path);
     for(const width of [1104,860,375]){
       await p.setViewportSize({width,height:900});
@@ -2035,8 +2044,7 @@ scenario('COLLECTIONS','Track deposits, reminders and final collections separate
   await contains(p,'#saved-quotes','$30.00');
   await nav(p,'dashboard');
   await contains(p,'#dashboard-tasks','$30.00 overdue');
-  await nav(p,'today');
-  await p.selectOption('#today-filter','followup');
+  await p.click('#dashboard-tasks [data-filter=followup]');
   await contains(p,'#today-list','Deposit overdue');
   await action(p,'#today-list','Send reminder');
   await contains(p,'#customer-quote-totals','$30.00');
@@ -2067,3 +2075,38 @@ scenario('COLLECTIONS','Track deposits, reminders and final collections separate
   await p.selectOption('#saved-quote-payment','requested');
   await contains(p,'#saved-quotes','No matching');
 },375);
+
+scenario('ACTIONCENTER','Use dashboard priorities and return to a filtered action center.',async p=>{
+  await material(p);
+  await saveOrder(p);
+  await action(p,'#saved-quotes','Mark accepted');
+  await nav(p,'dashboard');
+  const cards=p.locator('#dashboard-tasks button');
+  assert.equal(await cards.count(),10);
+  assert.equal(await p.locator('#today-list [data-task=inventory]').count(),1);
+  for(const width of [1280,375]){
+    await p.setViewportSize({width,height:900});
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    for(const card of await cards.all()){
+      const count=Number(await card.locator('.task-count').textContent());
+      await card.click();
+      assert.equal(await card.getAttribute('aria-pressed'),'true');
+      assert.equal(await p.locator('#today-list .record').count(),count);
+    }
+    await p.click('#all-tasks');
+  }
+  await p.click('#dashboard-tasks [data-filter=low]');
+  await p.click('#today-list summary');
+  assert.ok(await p.isHidden('#today-list .record'));
+  await p.click('#today-list summary');
+  await action(p,'#today-list','Record stock');
+  await p.click('#cancel-stock');
+  await p.click('#dashboard-tasks [data-filter=unsent]');
+  await action(p,'#today-list','Preview payment request');
+  await p.click('#preview-payment-request');
+  await p.click('#back-from-customer');
+  assert.equal(await p.inputValue('#today-filter'),'unsent');
+  assert.equal(new URL(p.url()).pathname,'/dashboard');
+  await p.click('#all-tasks');
+  assert.equal(await p.inputValue('#today-filter'),'');
+});

@@ -15,7 +15,6 @@
   <main>
     <nav class="workspace-nav" aria-label="Workspace">
       <a data-view="dashboard-view" href="/dashboard">Dashboard</a>
-      <a data-view="today-view" href="/today">Today</a>
       <a data-view="quote-view" href="/quote">Quote</a>
       <a data-view="saved-view" href="/quotes">Quotes and jobs</a>
       <a data-view="products-view" href="/products">Products</a>
@@ -23,7 +22,7 @@
       <a data-view="rates-view" href="/shop-rates">Shop rates</a>
       <a data-view="customers-view" href="/customers">Customers</a>
       <a data-view="books-view" href="/bookkeeping">Bookkeeping</a>
-      <a data-view="plan-view" href="/plan">Monthly plan</a>
+      <a data-view="plan-view" href="/plan">Planning</a>
       <a data-view="settings-view" href="/settings">Settings</a>
     </nav>
     <div id="active-timers" class="actions" hidden aria-label="Running timers"></div>
@@ -44,20 +43,6 @@
       </div>
       <div id="catalog-list"></div>
     </section>
-    <section id="today-view" class="panel" hidden aria-labelledby="today-heading">
-      <div class="panel-heading"><div class="title-help"><h1 id="today-heading">Today</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#today" aria-label="Help with Today (opens in a new tab)">Help ↗</a></div><time id="today-date"></time></div>
-      <div class="inline-controls">
-        <label>Show tasks<select id="today-filter">
-          <option value="">All tasks</option><option value="start">Production starts</option><option value="production">In production</option>
-          <option value="ship">Shipments</option><option value="payment">Overdue payments</option>
-          <option value="unsent">Requests to send</option><option value="requested">Awaiting payment</option>
-          <option value="followup">Follow-ups due</option><option value="review">Bookkeeping review</option>
-        </select></label>
-        <p class="hint" id="today-count" role="status"></p>
-      </div>
-      <p class="hint">Includes the next seven days and overdue work. Mark a request as sent to start tracking its deadline.</p>
-      <div id="today-list"></div>
-    </section>
     <section id="dashboard-view" aria-labelledby="dashboard-heading">
       <div class="panel-heading">
         <div class="title-help"><h1 id="dashboard-heading">Business dashboard</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#business-dashboard" aria-label="Help with Business dashboard (opens in a new tab)">Help ↗</a></div>
@@ -68,23 +53,35 @@
         <div id="dashboard-money"></div>
         <p class="hint">Month to date, based on reviewed payments. Revenue excludes sales tax. Net cash includes tax collected. Outstanding balances cover all accepted and completed jobs.</p>
       </section>
-      <div class="dashboard-columns">
-        <section class="panel">
-          <div class="panel-heading"><h2>Today’s priorities</h2><a class="job-link" href="/today">Open Today</a></div>
-          <div id="dashboard-tasks"></div>
-          <p class="hint">Sent requests become overdue the day after their due date. Follow-ups stay visible until you record a reminder or payment covers the request.</p>
-        </section>
-        <section class="panel">
-          <h2>Quick actions</h2>
+      <section class="dashboard-shortcuts" aria-label="Quick actions">
           <div class="dashboard-actions">
             <button type="button" id="dashboard-quote" class="primary-action">New quote</button>
             <button type="button" id="dashboard-payment">Record payment</button>
             <button type="button" id="dashboard-expense">Record expense</button>
             <button type="button" id="dashboard-material">Add material</button>
           </div>
-          <p id="dashboard-feedback" role="status" class="hint"></p>
-        </section>
+        <p id="dashboard-feedback" role="status" class="hint"></p>
+      </section>
+      <section class="panel" aria-labelledby="priorities-heading">
+        <div class="panel-heading"><h2 id="priorities-heading">Today’s priorities</h2>
+          <a href="/plan/calendar" class="calendar-shortcut">Production calendar</a>
+        </div>
+        <div id="dashboard-tasks"></div>
+      </section>
+    <section id="action-center" tabindex="-1" class="panel" aria-labelledby="today-heading">
+      <div class="panel-heading"><div class="title-help"><h2 id="today-heading">Action center</h2><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#today" aria-label="Help with the action center (opens in a new tab)">Help ↗</a></div><button type="button" id="all-tasks">Show all tasks</button></div>
+      <div class="inline-controls">
+        <label>Show tasks<select id="today-filter">
+          <option value="">All tasks</option><option value="start">Production starts</option><option value="production">In production</option>
+          <option value="ship">Shipments</option><option value="payment">Overdue payments</option>
+          <option value="unsent">Requests to send</option><option value="requested">Awaiting payment</option>
+          <option value="followup">Follow-ups due</option><option value="low">Low stock</option><option value="restock">Restocking</option><option value="review">Bookkeeping review</option>
+        </select></label>
+        <p class="hint" id="today-count" role="status"></p>
       </div>
+      <p class="hint">Production starts and shipments include overdue work and the next seven days. Sent requests become overdue the day after their due date.</p>
+      <div id="today-list"></div>
+    </section>
       <section class="panel" id="insights" aria-labelledby="insights-heading">
         <div class="panel-heading">
           <h2 id="insights-heading">Profitability &amp; pricing</h2>
@@ -588,10 +585,10 @@
       <div id="saved-plans"></div>
     </section>
     <section id="plan-view" class="panel" hidden aria-labelledby="plan-heading">
-      <div class="panel-heading"><div class="title-help"><h1 id="plan-heading">Monthly plan</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#planning" aria-label="Help with Planning (opens in a new tab)">Help ↗</a></div><button type="button" id="new-plan">New plan</button></div>
-      <div class="workspace-nav" role="group" aria-label="Monthly plan views">
-        <a id="forecast-tab" href="/plan">Forecast</a>
-        <a id="calendar-tab" href="/plan/calendar">Calendar</a>
+      <div class="panel-heading"><div class="title-help"><h1 id="plan-heading">Planning</h1><a class="guide-link" target="_blank" rel="noopener noreferrer" href="/help.html#planning" aria-label="Help with Planning (opens in a new tab)">Help ↗</a></div><button type="button" id="new-plan">New plan</button></div>
+      <div class="workspace-nav" role="group" aria-label="Planning views">
+        <a id="forecast-tab" href="/plan">Financial forecast</a>
+        <a id="calendar-tab" href="/plan/calendar">Production calendar</a>
       </div>
       <div id="forecast-panel">
       <p class="hint">Use saved quotes as order types. Order counts apply each quote’s own quantity, channel fees, and setup.</p>

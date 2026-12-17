@@ -445,7 +445,7 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 #dashboard-view {display:grid;gap:22px}
 #dashboard-date {color:var(--muted);font-size:.94rem}
 #dashboard-view h2 {margin-bottom:14px}
-#dashboard-money, .dashboard-columns {display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+#dashboard-money {display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
 #dashboard-money button {display:grid;gap:9px;padding:18px;position:relative;text-align:left;min-width:0;border-radius:12px;border-color:var(--border)}
 #dashboard-money button span {padding-right:20px}
 #dashboard-money strong {font:500 clamp(1.4rem,2.5vw,2.15rem)/1.1 Georgia,serif;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
@@ -454,28 +454,40 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 #dashboard-money [data-metric="net"]:hover {background:#465240}
 #dashboard-money [data-metric="net"] small {color:#e4ebdf}
 #dashboard-money button::after {content:"↗";position:absolute;right:14px;top:14px;font-size:1rem}
-.dashboard-columns {grid-template-columns:minmax(0,2fr) minmax(245px,1fr);align-items:start}
-.dashboard-actions {display:grid;gap:10px}
+.dashboard-actions {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .dashboard-actions button {min-height:44px}
-#dashboard-tasks button {display:grid;grid-template-columns:2rem minmax(9rem,1fr) minmax(0,1fr) 1rem;align-items:center;gap:12px;text-align:left;width:100%;padding:11px 4px;border:0;border-top:1px solid var(--border);border-radius:0}
-#dashboard-tasks button::after {content:"›";font-size:1.3rem;color:var(--muted);justify-self:end}
-#dashboard-tasks .task-count {padding:6px 1px;text-align:center;background:#eeede5;color:var(--muted);border-radius:7px}
-#dashboard-tasks .has-work .task-count {background:#f8e5d6;color:#843a28}
-#dashboard-tasks button:focus-visible {position:relative}
 #dashboard-feedback:empty {display:none}
+#dashboard-view .panel-heading {flex-wrap:wrap;margin-bottom:14px}
+#dashboard-view .panel-heading h2 {margin:0}
+.calendar-shortcut {color:var(--accent);text-underline-offset:3px}
+#dashboard-tasks {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
+#dashboard-tasks button {display:grid;grid-template-columns:auto 1fr;align-items:center;gap:3px 10px;text-align:left;min-height:58px;overflow-wrap:anywhere}
+#dashboard-tasks small {grid-column:2}
+#dashboard-tasks .task-count {min-width:2rem;padding:7px 3px;text-align:center;background:#eeede5;color:var(--muted);border-radius:7px}
+#dashboard-tasks button:has(small) .task-count {grid-row:1 / 3}
+#dashboard-tasks .has-work .task-count {background:#f8e5d6;color:#843a28}
+#dashboard-tasks button[aria-pressed=true] {background:#30392d;color:white}
+#dashboard-tasks button[aria-pressed=true] small {color:white}
+#action-center {scroll-margin-top:18px;min-width:0}
+#today-list details {border-top:1px solid var(--border);margin-top:14px}
+#today-list summary {cursor:pointer;padding:12px 0;font-weight:700}
+#today-list details:first-child summary {color:var(--accent)}
+#today-count {font-variant-numeric:tabular-nums}
+@media(max-width:1100px){#dashboard-tasks {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:680px){#dashboard-tasks {grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:900px){
  #dashboard-money {grid-template-columns:repeat(2,minmax(0,1fr))}
- .dashboard-columns {grid-template-columns:1fr}
  .dashboard-actions {grid-template-columns:1fr 1fr}
 }
 @media(max-width:520px){
  #dashboard-money {gap:8px}
  #dashboard-money button {padding:12px;align-content:start}
  #dashboard-money button::after {right:8px;top:10px}
- #dashboard-tasks button {grid-template-columns:2rem minmax(0,1fr) 1rem;gap:4px 10px}
- #dashboard-tasks .task-count,#dashboard-tasks button::after {grid-row:1 / 3}
- #dashboard-tasks button::after {grid-column:3}
- #dashboard-tasks small {grid-column:2}
+ #dashboard-tasks button {padding:7px;gap:2px 5px;font-size:.83rem}
+ #dashboard-tasks .task-count {min-width:1.5rem}
+ #dashboard-tasks button:has(small) .task-count {grid-row:auto}
+ #dashboard-tasks small {grid-column:1/-1}
+ #dashboard-view>.panel-heading {margin-bottom:0}
 }
 #dashboard-payment:disabled {background:#f5f3ee;color:var(--muted);cursor:not-allowed}
 
@@ -524,7 +536,6 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; font-v
 #saved-view.job-detail > :is(#saved-quote-filters,h2,#saved-plans) { display:none }
 .job-link {display:inline-block;overflow-wrap:anywhere}
 .workspace-nav a:focus-visible,.job-link:focus-visible {outline:3px solid currentColor;outline-offset:3px}
-#today-list h2 { margin:24px 0 8px }
 #today-list .record-identity { overflow-wrap:anywhere }
 #today-list .actions { align-items:center }
 #today-list [data-task=payment] strong { color:var(--loss, #973a22) }

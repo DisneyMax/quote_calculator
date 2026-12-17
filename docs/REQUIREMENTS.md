@@ -8,9 +8,9 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 | --- | --- | --- |
 | ROUTES | Open each main navigation link directly, refresh Settings and use Back. | Exactly the requested workspace appears. At 375 and 1366 CSS pixels the document fits the viewport. |
 | METRICS | On Dashboard choose revenue, expenses, net cash or outstanding balances. Open a job and reload its link. | Register or job filters match the selected metric. Job links survive reload. Unknown IDs show a recovery link to the list. |
-| DAILY | Use Dashboard shortcuts for expenses, materials and quotes. Complete an unpaid order, check Today, record actuals and review Dashboard insights. | The expense dialog and material form are visible. Today surfaces work requiring attention. Insights show the completed job and export it. Clearing product filters restores all products. |
-| SCHEDULE | Mark a quote sent and accepted. Open Monthly plan → Calendar. Enter delivery, shop days, work hours, artwork availability and capacity. | Friday delivery on Dec 18, 2026 gives Dec 15 shipping and Dec 12 production start for the test calendar. Late artwork and overloaded weeks are flagged. Reopening retains hours. |
-| SHIP | Set a shipment due today, mark it packed and enter tracking. Use Today → Shipments to mark it shipped. | Packed work stays actionable. Shipping clears the task and keeps tracking. Previous, next and today controls navigate months. |
+| DAILY | Use Dashboard shortcuts for expenses, materials and quotes. Complete an unpaid order, check the Action center, record actuals and review Dashboard insights. | The expense dialog and material form are visible. The Action center surfaces work requiring attention. Insights show the completed job and export it. Clearing product filters restores all products. |
+| SCHEDULE | Mark a quote sent and accepted. Open Planning → Production calendar. Enter delivery, shop days, work hours, artwork availability and capacity. | Friday delivery on Dec 18, 2026 gives Dec 15 shipping and Dec 12 production start for the test calendar. Late artwork and overloaded weeks are flagged. Reopening retains hours. |
+| SHIP | Set a shipment due today, mark it packed and enter tracking. Use Dashboard → Shipments to mark it shipped. | Packed work stays actionable. Shipping clears the task and keeps tracking. Previous, next and today controls navigate months. |
 | TIMER | Open an accepted job, add a step, start work, pause from another screen, log minutes and complete the step. | The running indicator disappears after pause. The completed step and 15 manual minutes persist after reload. |
 
 ## Inventory, purchasing and rates
@@ -51,7 +51,7 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 | PHOTOS | Store a leather photo and an open-ended area range, attach a finished photo to a payment request, then remove it. | Material photo and range persist independently of request photo removal. |
 | DOCUMENT | Attach a finished-product photo to a receipt and reopen it. Download the email draft and inspect the attachment. | Receipt image persists independently of the prototype. The downloaded message contains a PDF with valid header and end markers. |
 | LEDGER | Record a $15 paid packaging expense with evidence, match it, filter the register, export register and category totals and enter statement change. | The transaction is 1,500 cents, exports contain the expected vendor and category and reconciliation shows zero difference. |
-| PLAN | Add a saved order to Monthly plan, set overhead and promotional spending, save, export and reopen from Quotes and jobs. | The exported statement is present and the saved name and $12 overhead persist. |
+| PLAN | Add a saved order to Planning → Financial forecast, set overhead and promotional spending, save, export and reopen from Quotes and jobs. | The exported statement is present and the saved name and $12 overhead persist. |
 
 ## Settings, backup and concurrent editing
 
@@ -97,7 +97,7 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 
 | Scenario | Steps | Required outcome |
 |---|---|---|
-| BOOKALIGN | Compare short and long unpaid job names in Today and Bookkeeping at 1104, 860 and 375 pixels. | Buttons align in a dedicated column on desktop and below details on mobile without horizontal overflow. |
+| BOOKALIGN | Compare short and long unpaid job names in the Dashboard action center and Bookkeeping at 1104, 860 and 375 pixels. | Buttons align in a dedicated column on desktop and below details on mobile without horizontal overflow. |
 | MATERIALALIGN | Expand and collapse More on a long material name with a supplier link at desktop and phone widths. | Record stock and More stay aligned. Supplier and Edit material share a row and height, and no controls overflow. |
 
 ### Supplier receipt review and material purchase status
@@ -113,3 +113,4 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 | GUIDE | Follow Help from unsaved forms, a job and calendar. | All local targets resolve in a separate tab and edits remain intact. |
 | ITEMPHOTOS | Print a single product and reopen multi-item payment documents. | Email fits, the card stays together and thumbnails follow their own product and document. |
 | COLLECTIONS | Send a deposit request, record partial payment and a reminder, then request the final balance. | Deadlines and history persist, duplicates are blocked, partial balances update and paid jobs leave collection queues. |
+| ACTIONCENTER | Use priority cards, collapse task groups and open stock and payment actions. | Counts match results, inventory rows stay unique, and returning from the preview restores the task filter. |

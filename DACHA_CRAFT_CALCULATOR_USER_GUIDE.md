@@ -20,13 +20,18 @@ Use the dashboard to check outstanding balances, revenue and spending. Open a me
 
 ## Today
 
-Use **Today** to find overdue work and upcoming shipments. Open a job to record progress or edit the schedule.
+Open **Dashboard → Action center** for daily work. Old /today bookmarks take you there automatically.
+
+- Select a card under **Today’s priorities** to filter the task list. Choose **Show all tasks** to reset it. Select a group heading to collapse or expand it.
+- Production starts and shipments include overdue work and the next seven days, counting each destination separately. Open the checklist, edit a schedule or use **Production calendar** to plan further ahead.
+- Preview a payment request, prepare a reminder, record a payment or review bookkeeping entries from the task list.
+- Use **Low stock** to record a stock movement and **Restocking** to create or resume a purchase order. One task can match multiple cards, so adding all card counts can overstate the total.
 
 ## Daily workflow
 
 | When | Open | Do this |
 | --- | --- | --- |
-| Start the day | Today or Business dashboard | Check upcoming starts, shipments, open balances, and items needing review. |
+| Start the day | Dashboard → Action center | Check upcoming starts, shipments, open balances, and items needing review. |
 | Price an order | Quote | Start from a recipe or build the costs, check margin, and preview the customer quote. |
 | Customer accepts | Quotes and jobs | Mark the quote accepted, check material availability, and set the production schedule. |
 | Money arrives | Quotes and jobs | Record the deposit or payment with its actual amount, date, and method. |
@@ -70,7 +75,7 @@ Choose **Awaiting payment** for accepted and completed orders with a balance. **
 2. In **Quotes and jobs**, choose **Preview payment request**. Before completion you can request a percentage or fixed deposit, or the outstanding balance. Completed jobs request the balance including added shipping.
 3. Check the recipient, sent date and due date. The email address is optional for other delivery methods. The next follow-up date is private. For an existing request you already delivered manually, set the original sent date and deadline.
 4. Send the document in your email app or deliver it another way. Return to the preview and click **Mark as sent**. This records your action. Downloads and drafts never mark requests as sent.
-5. Check **Dashboard** or **Today** for requests to send, awaiting payment, overdue payments and follow-ups due. A request is overdue the day after its due date. The outstanding orders filter includes accepted and completed jobs even before sending. Older jobs have no inferred sending history.
+5. Check **Dashboard → Action center** for requests to send, awaiting payment, overdue payments and follow-ups due. A request is overdue the day after its due date. The outstanding orders filter includes accepted and completed jobs even before sending. Older jobs have no inferred sending history.
 6. Select **Send reminder** to prepare a reminder for just the unpaid requested amount. After sending, select **Mark reminder as sent**. The original deadline stays in place. Reminders default to another follow-up in seven days. Only one contact for the same request may be recorded per day.
 7. Choose **Record payment** after accepting the job. A partial payment reduces the request. When the deposit is covered, the balance waits for completion. If the amount changes, review the replacement prompt. Expand **Payment request history** to see past amounts, dates and recipients.
 
@@ -121,11 +126,10 @@ Open **Reconciliation** and choose the account and statement period. Enter the s
 
 ### Production calendar
 
- In **Monthly plan → Calendar**, set delivery, shipping, and start dates for accepted jobs. Enter transit days, buffer, pickup and shop days, production time, drying, and packing. Check the calculated dates and override them when needed. Review material, artwork, and deposit blockers and compare the work with weekly labor and machine capacity.
+ In **Planning → Production calendar**, set delivery, shipping, and start dates for accepted jobs. Enter transit days, buffer, pickup and shop days, production time, drying, and packing. Check the calculated dates and override them when needed. Review material, artwork, and deposit blockers and compare the work with weekly labor and machine capacity.
 ### Forecast
 
- In **Monthly plan → Forecast**, add saved quotes as order types and enter expected orders per month. Review items, labor, machine time, selling costs, overhead, reserves, and projected cash. Assign named costs to the relevant channel or product, and check that fees already included in quotes appear once. Save the scenario or export CSV.
-- **Today and dashboard.** Use Today for immediate tasks and follow the link to the relevant job. Use the dashboard for a broader view of money, work, profitability, and pricing.
+ In **Planning → Financial forecast**, add saved quotes as order types and enter expected orders per month. Review items, labor, machine time, selling costs, overhead, reserves, and projected cash. Assign named costs to the relevant channel or product, and check that fees already included in quotes appear once. Save the scenario or export CSV.
 
 ## Backups and recovery
 
