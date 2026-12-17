@@ -227,6 +227,7 @@ Phase 24 is verified. Phases 25–29 cover bookkeeping. The previous roadmap con
 | 28.7D. Quick filters | Verified locally | Find unpaid work, packed shipments, unmatched bank activity and missing receipts. |
 | 28.7E. Contextual help | Verified locally | Open relevant guide sections without losing edits. |
 | 28.8. Collections tracking | Verified locally | Sent requests, terms, follow-up queues and reminder history. |
+| 28.9. Dashboard consolidation | Verified locally | One action center and two Planning views. |
 | 29. Marketplace payouts | Planned | Batch settlements and integration assessment. |
 | 30. Customer portal | Planned | Share a specific quote revision and collect a decision online. |
 | 31. Analytics and forecasting | Planned | Use actual sales, costs and capacity to improve the monthly plan. |
@@ -406,6 +407,16 @@ Verified locally December 17, 2026. All 104 Node tests and 56 Chrome scenarios p
 - Sent and reminder actions require manual confirmation. Drafts, downloads and previews have no delivery side effects. Existing records need no migration. No background email service is used.
 - Job filters, dashboard shortcuts and Today share the same status calculations. Payment requests never post income or change inventory.
 - Automated verification covers the deposit-to-completion workflow, reminder history, duplicate prevention, partial payments, refunds, new shipping charges and document privacy. See docs/TESTING.md.
+
+## Phase 28.9 · Dashboard consolidation
+
+Verified locally December 17, 2026. All 104 Node tests and 57 Chrome scenarios passed with 88.18% combined line coverage. Inspected the populated Dashboard at 1280 and 375 pixels.
+
+The Action center replaces the standalone Today page. A single queue drives the ten priority cards and collapsible task groups. Each scheduled destination counts once. A task can match multiple filters but appears once in the unfiltered list. The seven-day production and shipping horizon supersedes the previous dashboard cutoff. Payment deadlines, order stages and inventory calculations are unchanged.
+
+- /today opens /dashboard#action-center with keyboard focus. The primary navigation now has ten workspaces.
+- Dashboard keeps financial totals, quick actions and pricing insights. Payment previews return to the selected queue. Stock and purchasing actions remain available from inventory tasks.
+- Planning contains Financial forecast and Production calendar. Existing /plan and /plan/calendar links remain valid.
 
 ## Phase 29 · Marketplace payouts and future integrations
 

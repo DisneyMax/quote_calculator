@@ -251,7 +251,7 @@ window.addEventListener("storage", event => {
     if (incoming.raw === workspaceSnapshot.raw) return;
     const canRefresh = !pendingWorkspaceWrites && !openQuote && !openPlan && !materialImports.length &&
       !document.querySelector("dialog[open]") && byId("material-form").hidden && byId("customer-form").hidden &&
-      (!byId("products-view").hidden || !byId("today-view").hidden || !byId("dashboard-view").hidden || !byId("saved-view").hidden || !byId("library-view").hidden || !byId("books-view").hidden) && JSON.stringify(readQuote()) === savedEditorState;
+      (!byId("products-view").hidden || !byId("dashboard-view").hidden || !byId("saved-view").hidden || !byId("library-view").hidden || !byId("books-view").hidden) && JSON.stringify(readQuote()) === savedEditorState;
     if (canRefresh) {
       const fresh=emptyEditor();
       workspaceSnapshot = incoming;
@@ -275,7 +275,6 @@ function showView(id,fromHistory=false) {
     if(location.pathname+location.hash!==path) history.pushState(null,"",path);
   }
   if(id==="products-view") renderCatalog();
-  if(id==="today-view") renderToday();
   if(id==="dashboard-view") renderDashboard();
   if(id==="saved-view") renderSavedQuotes();
   if (id === "books-view") bankUI.resume();
@@ -1298,7 +1297,6 @@ function renderWorkspace() {
   renderActiveTimers();
   renderPurchasing();
   if(!byId("products-view").hidden) renderCatalog();
-  if(!byId("today-view").hidden) renderToday();
   if(!byId("dashboard-view").hidden) renderDashboard();
   if (!byId("books-view").hidden) renderBooks();
   if (!byId("calendar-panel").hidden) renderCalendar();
@@ -3636,23 +3634,23 @@ async function savePaymentDocumentPhoto(target, {photo,size,productIndex=byId("p
   }
 }
 
-function previewReminder(item){
+function previewReminder(item,returnView){
   const state=jobPaymentsDue(item,quoteDate());
   if(!state.requested)throw Error("This request is already covered.");
   const total=orderPaymentTotal(item),balance=paymentBalance(total,quotePayments(item));
   previewPaymentRequest(item,{reminder:true,dueNow:state.requested,
     paid:total-balance,dueOnCompletion:balance-state.requested,
-    remainderLabel:quoteWorkflowStage(item)==="completed"||!state.deposit?"Balance outside this request":null});
+    remainderLabel:quoteWorkflowStage(item)==="completed"||!state.deposit?"Balance outside this request":null},returnView);
 }
 
-function previewPaymentRequest(item, request) {
+function previewPaymentRequest(item, request,returnView="saved-view") {
   const today=quoteDate();
   const last=item.requests?.at(-1);
   const repeat=jobPaymentsDue(item,today).requested===request.dueNow;
   const original=repeat&&item.requests.findLast(event=>!event.reminder);
   const due=repeat?last.due:shiftDay(today,profile(workspace).paymentDays??0);
   previewCustomerQuote(orderPaymentInput(item.input, item.additionalShippingCents),
-    "saved-view", item.savedAt, false, null, { ...request, sent:request.reminder?today:original?.sent||today,due,
+    returnView, item.savedAt, false, null, { ...request, sent:request.reminder?today:original?.sent||today,due,
       email:last?.email||item.input.customer?.email||"",
       photo: item.paymentRequestPhoto, extraPhotos:item.paymentRequestExtraPhotos, photoSize:item.paymentRequestPhotoSize }, item);
   receiptPhotoTarget = { id: item.id };
@@ -3730,13 +3728,14 @@ function setupCollection(item,request,refresh){
   };
 }
 
-function openPaymentRequest(item) {
+function openPaymentRequest(item,returnView="saved-view") {
   if (quoteWorkflowStage(item) === "completed") {
-    previewPaymentRequest(item, paymentRequestAmounts(item, "balance"));
+    previewPaymentRequest(item, paymentRequestAmounts(item, "balance"),returnView);
     return;
   }
   const dialog = byId("payment-request-dialog");
   dialog.dataset.quoteId = item.id;
+  dialog.dataset.returnView=returnView;
   paymentRequestForm.reset();
   const terms = item.input.depositTerms;
   if (terms && jobPaymentsDue(item,quoteDate()).balance>orderPaymentTotal(item)-depositSplit(orderPaymentTotal(item),terms).upfront) {
@@ -3827,7 +3826,7 @@ paymentRequestForm.addEventListener("submit", safely(event => {
   if (!result) return;
   const { item, request } = result;
   byId("payment-request-dialog").close();
-  previewPaymentRequest(item, request);
+  previewPaymentRequest(item, request,byId("payment-request-dialog").dataset.returnView);
 }));
 
 function receiptEmailLink(input, quote, customer, payment, dateLabel, request, brand) {
@@ -4056,7 +4055,7 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
   if (internal) renderInternalQuote(input, quote, pair);
   const back = byId("back-from-customer");
   back.dataset.returnView = returnView;
-  back.textContent = returnView === "quote-view" ? "Back to quote editor" : returnView === "customers-view" ? "Back to customers" : returnView==="books-view" ? "Back to bookkeeping" : "Back to quotes and jobs";
+  back.textContent = returnView==="dashboard-view"?"Back to dashboard":returnView === "quote-view" ? "Back to quote editor" : returnView === "customers-view" ? "Back to customers" : returnView==="books-view" ? "Back to bookkeeping" : "Back to quotes and jobs";
   byId("customer-preview-key").textContent = internal ? "Internal · contains costs and margins" :
     payment || request ? "" : [formatMoney(quote.customerTotalCents) + " total",
       customer.expiration && "Valid through " + dateLabel(customer.expiration),
@@ -4407,6 +4406,7 @@ function navigatePath(path){
 }
 
 function revealPath(){
+  if(location.pathname==="/today")history.replaceState(null,"","/dashboard"+location.search+"#action-center");
   const path=location.pathname;
   const job=path.startsWith("/quotes/");
   const calendar=path==="/plan/calendar";
@@ -4414,16 +4414,17 @@ function revealPath(){
     viewTabs.find(link=>link.pathname===path)?.dataset.view??"quote-view";
   if(view==="plan-view") selectCalendar(calendar);
   showView(view,true);
+  if(view==="dashboard-view"&&location.hash==="#action-center")focusActionCenter();
 }
 
 document.addEventListener("click",event=>{
-  const link=event.target.closest(".workspace-nav a, a.job-link");
+  const link=event.target.closest(".workspace-nav a, a.job-link, .calendar-shortcut");
   if(!link || event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey ||
     event.altKey || event.shiftKey || link.target || link.hasAttribute("download")) return;
   event.preventDefault();
   navigatePath(link.pathname+link.hash);
   if(link.classList.contains("job-link")) {
-    const heading=(link.hash==="#job-production" && byId("job-production")) || byId(link.pathname==="/today"?"today-heading":"saved-heading");
+    const heading=(link.hash==="#job-production" && byId("job-production")) || byId("saved-heading");
     heading.tabIndex=-1;
     heading.focus();
     heading.scrollIntoView({block:"start"});
@@ -4904,6 +4905,7 @@ byId("generate-quote-included").addEventListener("click", () =>
 byId("back-from-customer").addEventListener("click", event => {
   const view = event.currentTarget.dataset.returnView;
   showView(view,view==="saved-view" && location.pathname.startsWith("/quotes/"));
+  if(view==="dashboard-view"){focusActionCenter();quotePreviewTrigger=null;return}
   if (quotePreviewTrigger?.isConnected && quotePreviewTrigger.closest("#" + view)) quotePreviewTrigger.focus();
   else document.querySelector('[data-view="' + view + '"]')?.focus();
   quotePreviewTrigger = null;
@@ -5763,14 +5765,6 @@ function dashboardJobs(filter){
   byId("saved-quote-payment").focus();
 }
 
-function dashboardSchedule(filter){
-  byId("calendar-filter").value=filter;
-  selectCalendar(true);
-  showView("plan-view");
-  byId("calendar-filter").focus();
-  byId("calendar-filter").scrollIntoView({block:"center"});
-}
-
 function reviewUnpaid(item){
   return action("Confirm unpaid",()=>persist({...workspace,
     quotes:workspace.quotes.map(q=>q.id===item.id?{...q,unpaidConfirmed:true}:q)
@@ -5782,10 +5776,20 @@ function todayRow(task){
   const buttons=[];
   const details=[];
   let title;
-  if(kind==="unsent"){
+  if(kind==="inventory"){
+    const material=task.material;
+    title=material.name;
+    details.push(material.stock+" "+material.unit+" on hand",task.low&&"Low stock");
+    if(task.restock){
+      const plan=restockPlan(material,reservations(),workspace.purchaseOrders);
+      details.push(plan.packs+" packs suggested",formatMoney(plan.cost)+" estimated");
+      buttons.push(action(plan.drafts.length?"Open draft":"Create order",()=>{openPurchasing();startPurchase(material)}));
+    }
+    buttons.push(action("Record stock",()=>openStockDialog(material)));
+  }else if(kind==="unsent"){
     title="Payment request to send";
     details.push(formatMoney(task.amount)+" outstanding");
-    buttons.push(action("Preview payment request",()=>openPaymentRequest(item)));
+    buttons.push(action("Preview payment request",()=>openPaymentRequest(item,"dashboard-view")));
   }else if(kind==="production"){
     title=runningSteps(item).length?"Timer running":"In production";
     details.push(productionProgress(item));
@@ -5802,7 +5806,7 @@ function todayRow(task){
     if(kind==="payment"){
       title=(task.late?(task.deposit?"Deposit overdue":"Balance overdue"):task.deposit?"Deposit requested":"Payment requested")+" · "+formatMoney(task.amount);
       if(task.followup)details.push("Follow-up due");
-      buttons.push(action("Send reminder",()=>previewReminder(item)));
+      buttons.push(action("Send reminder",()=>previewReminder(item,"dashboard-view")));
       if(["accepted","completed"].includes(quoteWorkflowStage(item)))buttons.push(action("Record payment",()=>{
         requestQuotePayment(item);
         quotePaymentForm.elements.namedItem("amount").value=(task.amount/100).toFixed(2);
@@ -5824,41 +5828,80 @@ function todayRow(task){
   return entry;
 }
 
-function renderToday(){
-  const now=new Date(), today=quoteDate(now);
-  const date=byId("today-date");
-  date.dateTime=today;
-  date.textContent=now.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"});
-  const jobs=workspace.quotes.map(item=>({item,stage:quoteWorkflowStage(item),payment:jobPaymentsDue(item,today)}));
-  const queue=dailyQueue(today,jobs,registerRows().filter(needsReview));
-  const filter=byId("today-filter").value;
-  const tasks=queue.filter(t=>{
-    if(filter==="followup")return t.followup;
-    if(filter==="requested")return t.kind==="payment";
-    if(filter==="payment")return t.late;
-    return !filter||t.kind===filter;
-  });
-  const list=byId("today-list");
-  list.replaceChildren();
-  byId("today-count").textContent=tasks.length+" of "+queue.length+" tasks";
-  if(!tasks.length) list.append(element("p",filter?"No matching tasks.":"No pending tasks in this period."));
-  for(const [name,match] of [
-    ["Requests to send",t=>t.kind==="unsent"],
-    ["In production",t=>t.kind==="production"],
-    ["Overdue",t=>t.date && t.date<today],
-    ["Due today",t=>t.date===today],
-    ["Coming up",t=>t.date>today&&t.kind!=="payment"],
-    ["Awaiting payment",t=>t.kind==="payment"&&t.date>today],
-    ["Bookkeeping review",t=>t.kind==="review"]
-  ]){
-    const rows=tasks.filter(match);
-    if(!rows.length) continue;
-    const section=element("section");
-    section.append(element("h2",name+" ("+rows.length+")"),...rows.map(todayRow));
-    list.append(section);
-  }
+function focusActionCenter(){
+  byId("action-center").focus({preventScroll:true});
+  byId("action-center").scrollIntoView({block:"start"});
 }
-byId("today-filter").onchange=renderToday;
+
+function matchesTask(task,filter){
+  if(!filter)return true;
+  if(filter==="requested")return task.kind==="payment";
+  if(filter==="payment")return task.late;
+  if(["followup","low","restock"].includes(filter))return task[filter];
+  return task.kind===filter;
+}
+
+const collapsedGroups=new Set();
+function renderActionCenter(queue,today){
+  const select=byId("today-filter");
+  const cards=byId("dashboard-tasks");
+  cards.replaceChildren();
+  function choose(value){
+    select.value=value;
+    collapsedGroups.clear();
+    display();
+  }
+  function display(){
+    const filter=select.value;
+    for(const card of cards.children)card.setAttribute("aria-pressed",String(card.dataset.filter===filter));
+    byId("all-tasks").hidden=!filter;
+    const tasks=queue.filter(t=>matchesTask(t,filter));
+    const list=byId("today-list");
+    list.replaceChildren();
+    byId("today-count").textContent=tasks.length+" of "+queue.length+(queue.length===1?" task":" tasks");
+    if(!tasks.length)list.append(element("p",filter?"No matching tasks.":"No pending tasks in this period."));
+    for(const [name,match] of [
+      ["Overdue",t=>t.date&&t.date<today],
+      ["Due today",t=>t.date===today],
+      ["Requests to send",t=>t.kind==="unsent"],
+      ["In production",t=>t.kind==="production"],
+      ["Upcoming",t=>t.date>today&&t.kind!=="payment"],
+      ["Awaiting payment",t=>t.kind==="payment"&&t.date>today],
+      ["Bookkeeping review",t=>t.kind==="review"],
+      ["Inventory",t=>t.kind==="inventory"]
+    ]){
+      const rows=tasks.filter(match);
+      if(!rows.length)continue;
+      const group=element("details");
+      group.open=!collapsedGroups.has(name);
+      group.ontoggle=()=>{
+        if(!group.isConnected)return;
+        if(group.open)collapsedGroups.delete(name);
+        else collapsedGroups.add(name);
+      };
+      group.append(element("summary",name+" ("+rows.length+")"),...rows.map(todayRow));
+      list.append(group);
+    }
+  }
+  for(const option of select.options){
+    const key=option.value;
+    if(!key)continue;
+    const items=queue.filter(task=>matchesTask(task,key));
+    const card=action("",()=>{
+      choose(select.value===key?"":key);
+      focusActionCenter();
+    });
+    card.dataset.filter=key;
+    card.setAttribute("aria-controls","today-list");
+    card.classList.toggle("has-work",items.length>0);
+    card.append(element("span",items.length,"task-count"),element("span",option.textContent));
+    if(key==="payment"&&items.length)card.append(element("small",formatMoney(items.reduce((sum,t)=>sum+t.amount,0))+" overdue"));
+    cards.append(card);
+  }
+  select.onchange=()=>choose(select.value);
+  byId("all-tasks").onclick=()=>{choose("");select.focus()};
+  display();
+}
 
 function renderDashboard(){
   renderInsights();
@@ -5868,24 +5911,16 @@ function renderDashboard(){
   date.textContent=now.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"});
   const entries=registerRows();
   const totals=monthToDate(entries,today);
-  let outstanding=0, lateAmount=0;
-  const starts=[],ships=[],late=[],unsent=[],requested=[],followup=[];
-  for(const item of workspace.quotes){
-    const stage=quoteWorkflowStage(item);
-    const due=jobPaymentsDue(item,today);
-    if(due.unsent)unsent.push(item);
-    if(due.requested)requested.push(item);
-    if(due.followup)followup.push(item);
-    if(due.outstanding) outstanding+=due.balance;
-    if(due.overdue){
-      lateAmount+=due.overdue;
-      late.push(item);
-    }
-    if(!item.schedule||!["accepted","completed"].includes(stage)) continue;
-    const work=dueWork(stage,item.schedule,planSchedule(item.schedule),today);
-    if(work.start) starts.push(item);
-    if(work.shipments.length) ships.push(item);
+  const jobs=workspace.quotes.map(item=>({item,stage:quoteWorkflowStage(item),payment:jobPaymentsDue(item,today)}));
+  const outstanding=jobs.reduce((sum,job)=>sum+job.payment.balance,0);
+  const queue=dailyQueue(today,jobs,entries.filter(needsReview));
+  const inventory=reservations();
+  for(const material of workspace.materials){
+    const low=stockPosition(material,inventory).low;
+    const restock=restockPlan(material,inventory,workspace.purchaseOrders).packs>0;
+    if(low||restock)queue.push({kind:"inventory",material,low,restock});
   }
+  renderActionCenter(queue,today);
   const money=byId("dashboard-money");
   money.replaceChildren();
   for(const [key,label,value,note] of [
@@ -5898,34 +5933,6 @@ function renderDashboard(){
     button.dataset.metric=key;
     button.append(element("span",label),element("strong",formatMoney(value)),element("small",note));
     money.append(button);
-  }
-  const low=workspace.materials.filter(item=>stockPosition(item,reservations()).low);
-  const reviews=entries.filter(needsReview);
-  const tasks=byId("dashboard-tasks");
-  tasks.replaceChildren();
-  for(const [label,items,detail,run] of [
-    ["Orders to start",starts,starts[0]?.input.product,()=>dashboardSchedule("start")],
-    ["Orders to ship",ships,ships[0]?.input.product,()=>dashboardSchedule("ship")],
-    ["Requests to send",unsent,unsent[0]?.input.product,()=>dashboardJobs("unsent")],
-    ["Awaiting payment",requested,requested[0]?.input.product,()=>dashboardJobs("requested")],
-    ["Follow-ups due",followup,followup[0]?.input.product,()=>dashboardJobs("followup")],
-    ["Overdue payments",late,formatMoney(lateAmount)+" overdue",()=>dashboardJobs("overdue")],
-    ["Low stock",low,low[0]?.name,()=>{
-      byId("material-search").value="";
-      byId("material-stock-filter").value="low";
-      showView("library-view");
-      renderWorkspace();
-      byId("material-stock-filter").focus();
-    }],
-    ["Bookkeeping review",reviews,reviews[0]?.vendor||reviews[0]?.kind,()=>dashboardRegister("",today)],
-    ["Restocking",restockItems(), "Review purchase suggestions",openPurchasing]
-  ]){
-    const button=action("",run);
-    const count=element("span",items.length,"task-count");
-    const hint=items.length?detail:"All clear";
-    button.append(count,element("span",label),element("small",hint));
-    if(items.length) button.classList.add("has-work");
-    tasks.append(button);
   }
   byId("dashboard-payment").disabled=!outstanding;
   byId("dashboard-feedback").textContent=outstanding?"":"Record payment becomes available when an accepted or completed job has a balance.";
@@ -5952,7 +5959,6 @@ byId("dashboard-payment").onclick=()=>{
 };
 
 function refreshDashboardDay(){
-  if(!byId("today-view").hidden && byId("today-date").dateTime!==quoteDate()) renderToday();
   if(!byId("dashboard-view").hidden && byId("dashboard-date").dateTime!==quoteDate()) renderDashboard();
 }
 document.addEventListener("visibilitychange",refreshDashboardDay);

@@ -115,3 +115,7 @@ Run `node qa/run.mjs "LIFE|MAIL|PHOTOS|DOCUMENT"`. The test server uses the same
 ### Phase 28.8 collections
 
 Run `node --test dashboard.test.mjs` and `node qa/run.mjs "COLLECTIONS|DAILY|FIXED|MAIL|METRICS|PHOTOS"`. The mobile COLLECTIONS scenario sets seven-day terms, backdates a deposit request, checks the attached PDF, records partial payment, follows up on the remaining deposit and clears the final balance. Check that private controls are absent from the PDF, that the workflow stage is unchanged by sending, and that duplicate attempts are blocked. Unit cases cover added shipping, refunds, cancellation, invalid history and deadline boundaries. External mail delivery is manual.
+
+### Phase 28.9 Dashboard and Planning
+
+Run `node qa/run.mjs "ACTIONCENTER|ROUTES|SHIP|TIMER|COLLECTIONS|DAILY|BOOKALIGN|PLAN|SCHEDULE"`. Check all ten card counts at 1280 and 375 pixels, inventory deduplication, group toggles, stock access, returning from a payment preview and clearing filters. ROUTES checks the legacy bookmark, keyboard focus, Planning and browser Back. Shipment, timer and collection scenarios exercise the same actions through Dashboard.
