@@ -1998,7 +1998,7 @@ scenario('COLLECTIONS','Track deposits, reminders and final collections separate
   await nav(p,'settings');
   await p.selectOption('#business-form [name=paymentDays]','7');
   await p.click('#business-save');
-  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1')).business?.paymentDays===7);
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1'))?.business?.paymentDays===7);
   await saveOrder(p);
   const job=label=>action(p,'#saved-quotes',label);
   const back=()=>p.click('#back-from-customer');
