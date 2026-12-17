@@ -8,7 +8,7 @@ From the repository, run this in PowerShell and open `http://localhost:8765/`:
 powershell -NoProfile -ExecutionPolicy Bypass -File ./serve.ps1
 ```
 
-Use Ctrl+C to stop the server. The browser app has no package dependencies. To run the sample calculation directly with Node.js:
+Use Ctrl+C to stop the server. Customer PDF downloads, printing and .eml attachments use the local PowerShell server, Node.js 24, Playwright and Chrome. On a fresh Windows checkout install Node.js, run `npm install` and install Chrome or run `npx playwright install chromium`. Restart serve.ps1 after updating. The server accepts the public document from its own localhost origin and renders it in an isolated offline browser. No external PDF service or permanent server copy is used. To run the sample calculation directly with Node.js:
 
 ```text
 node examples/luggage-tag.mjs
@@ -29,7 +29,7 @@ Run `npm run test:all` after installing development dependencies. Open `test-res
 - Rates express a purchase cost in cents and the usable quantity it buys. Match usage and rate units within each row. For hourly rates, enter the cents per hour as the cost and 60 minutes as the rate quantity.
 - Order costs charge once. Run costs charge for each run, including the final partial run. Sellable-unit costs charge by the quoted quantity. Started-unit costs charge by the units started, honoring the optional partial-run override.
 - Each recipe line and the percentage fee are rounded half-up to cents. Production cost sums booked lines. The percentage fee applies to the customer subtotal after the discount, including setup and shipping charged to the customer. The fixed fee applies once.
-- Use **Preview customer quote** for a printable copy with order details, customer charges, and the same total as the internal quote. Use the browser’s **Print / Save as PDF** action to save or print it. Saved drafts and final snapshots can be previewed from **Saved work**. **Duplicate as new quote** keeps the recipe and price assumptions and clears the customer name, quote reference, and expiration.
+- Use **Preview customer quote** for a printable copy with order details, customer charges, and the same total as the internal quote. Use **Download PDF**, **Print PDF** or **Email draft with PDF** for the same customer layout. Saved drafts and final snapshots can be previewed from **Saved work**. **Duplicate as new quote** keeps the recipe and price assumptions and clears the customer name, quote reference, and expiration.
 - Use **Save or update recipe** to reuse the current product. Recipes are keyed by product name and retain cut dimensions, costs, scopes, and price assumptions. **Start quote** copies the recipe, refreshes matched library rates, and clears customer details. The suggested price requires an explicit click.
 - **Saved work** tracks quotes from **Draft** through **Ready to send**, **Accepted**, and **Completed**. Finalizing updates the saved draft in place. Sending or printing the customer copy does not advance its status.
 - **Material availability** groups linked recipe quantities per material and compares them with stock. Use **Check materials** on an accepted quote before starting work. On a completed job, use **Record job actuals** to confirm material quantities, hands-on time, and machine runtime. The comparison uses the quote’s copied rates. Saving can also deduct linked stock once, and the original customer quote stays as issued.
@@ -54,9 +54,9 @@ Run `npm run test:all` after installing development dependencies. Open `test-res
 - Use **Record stock** to receive an order, record usage, or set a corrected stock count. Each movement records the previous and resulting quantity. Order-linked receipts can be recorded once per material and order. Purchased quantities prefill for newly imported orders when their unit still matches. Check existing stock before recording a receipt for orders imported before movement tracking was added.
 - The low-stock filter includes out-of-stock materials by default. Set a per-material threshold to flag items sooner. For a range, the filter uses the lower estimate. Search also includes supplier and SKU. Quotes remain estimates. Automatic stock deductions, external notifications, and event forecasting are future features.
 
-## Backlog
+## Customer documents
 
-- Revisit the customer quote’s visual design later. The current customer preview and Print / Save as PDF workflow are sufficient for now.
+- Customer quotes, payment requests and receipts use the same local print renderer. Internal estimates retain separate browser printing.
 
 ## Record complimentary items and other unquoted production
 

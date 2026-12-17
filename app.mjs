@@ -1715,6 +1715,12 @@ async function makeThumbnail(file, maxEdge = 480) {
   }
 }
 
+function validateExtraPhotos(photos,input){
+  if(photos==null)return;
+  if(!Array.isArray(photos)||photos.length>(input.items?.length??1)-1)throw Error("Invalid additional product photos.");
+  photos.forEach(validateQuotePhoto);
+}
+
 function validateQuotePhoto(photo) {
   if (photo != null && photo !== "" && (typeof photo !== "string" || photo.length > 1000000 ||
       !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(photo))) {
@@ -3491,6 +3497,7 @@ function validateQuotePayments(input, payments, additionalShippingCents = 0) {
     }
     const shipping = payment.additionalShippingCents ?? 0;
     validateQuotePhoto(payment.photo);
+    validateExtraPhotos(payment.extraPhotos,input);
     if (!Number.isSafeInteger(shipping) || shipping < appliedShipping || shipping > additionalShippingCents) {
       throw new Error("Invalid shipping amount in payment history.");
     }
@@ -3522,29 +3529,96 @@ function setReceiptPhoto(image, photo, title) {
   image.alt = photo ? title : "";
 }
 
-async function savePaymentDocumentPhoto(target, photo) {
+function showProductPhoto(index,photo){
+  const rows=byId("customer-quote-items").rows;
+  const cell=rows[index].cells[0];
+  if(rows.length===1){
+    setReceiptPhoto(byId("customer-product-image"),photo,cell.firstChild.textContent);
+    return;
+  }
+  cell.querySelector(".item-photo")?.remove();
+  if(photo){
+    const image=element("img",null,"item-photo");
+    image.src=photo;
+    image.alt=cell.firstChild.textContent;
+    cell.prepend(image);
+  }
+}
+
+function selectPhotoItem(){
+  const index=byId("photo-item").selectedIndex;
+  const rows=byId("customer-quote-items").rows;
+  byId("remove-receipt-photo").hidden=rows.length===1?byId("customer-product-photo").hidden:!rows[index].querySelector(".item-photo");
+  byId("receipt-photo-status").textContent="";
+}
+byId("photo-item").onchange=selectPhotoItem;
+
+function applyPhotoSize(size){
+  const select=byId("photo-size");
+  select.value=String(size??100);
+  if(!select.value)select.value="100";
+  const products=document.querySelector(".document-products");
+  products.style.setProperty("--photo-scale",Number(select.value)/100);
+  byId("photo-size-label").hidden=byId("receipt-photo-control").hidden||!products.querySelector("img[src]");
+}
+
+byId("photo-size").onchange=async event=>{
+  const select=event.target,target=receiptPhotoTarget;
+  if(!target)return;
+  const previous=Number(document.querySelector(".document-products").style.getPropertyValue("--photo-scale"))*100;
+  select.disabled=true;
+  try{
+    await savePaymentDocumentPhoto(target,{size:Number(select.value)});
+  }catch(error){
+    if(target===receiptPhotoTarget){
+      applyPhotoSize(previous);
+      byId("receipt-photo-status").textContent=error.message;
+    }
+  }finally{select.disabled=false}
+};
+
+async function savePaymentDocumentPhoto(target, {photo,size,productIndex=byId("photo-item").selectedIndex}) {
   const item = workspace.quotes.find(quote => quote.id === target.id);
   if (!item) throw new Error("This order is no longer available.");
   const updated = { ...item };
   if (target.index == null) {
-    updated.paymentRequestPhoto = photo;
+    if(size)updated.paymentRequestPhotoSize=size;
+    else if(productIndex===0)updated.paymentRequestPhoto=photo;
+    else{
+      updated.paymentRequestExtraPhotos=[...(item.paymentRequestExtraPhotos??[])];
+      updated.paymentRequestExtraPhotos[productIndex-1]=photo;
+    }
   } else {
     const payments = quotePayments(item);
     if (!payments[target.index]) throw new Error("This receipt is no longer available.");
-    updated.payments = payments.map((payment, index) => index === target.index ? { ...payment, photo } : payment);
+    function withPhoto(payment){
+      if(size)return {...payment,photoSize:size};
+      if(productIndex===0)return {...payment,photo};
+      const extraPhotos=[...(payment.extraPhotos??[])];
+      extraPhotos[productIndex-1]=photo;
+      return {...payment,extraPhotos};
+    }
+    updated.payments = payments.map((payment, index) => index === target.index ? withPhoto(payment) : payment);
     delete updated.payment;
   }
   await persist({ ...workspace, quotes: workspace.quotes.map(quote => quote.id === updated.id ? updated : quote) });
   if (receiptPhotoTarget === target && !byId("customer-view").hidden) {
-    setReceiptPhoto(byId("customer-product-image"), photo, item.input.product);
-    byId("remove-receipt-photo").hidden = !photo;
+    if(size){
+      applyPhotoSize(size);
+      byId("receipt-photo-status").textContent="Photo size saved.";
+      return;
+    }
+    showProductPhoto(productIndex,photo);
+    applyPhotoSize(byId("photo-size").value);
+    selectPhotoItem();
+    if(byId("photo-item").selectedIndex!==productIndex)return;
     byId("receipt-photo-status").textContent = photo ? "Finished product photo saved." : "Finished product photo removed.";
   }
 }
 
 function previewPaymentRequest(item, request) {
   previewCustomerQuote(orderPaymentInput(item.input, item.additionalShippingCents),
-    "saved-view", item.savedAt, false, null, { ...request, photo: item.paymentRequestPhoto }, item);
+    "saved-view", item.savedAt, false, null, { ...request, photo: item.paymentRequestPhoto, extraPhotos:item.paymentRequestExtraPhotos, photoSize:item.paymentRequestPhotoSize }, item);
   receiptPhotoTarget = { id: item.id };
 }
 
@@ -3689,7 +3763,11 @@ function receiptEmailLink(input, quote, customer, payment, dateLabel, request, b
 }
 
 function previewCustomerQuote(input, returnView = "quote-view", savedAt, internal = false, payment = null, request = null, order=workspace.quotes.find(q=>q.id===openQuote)) {
-  const brand=identity(order,profile(workspace)), formatMoney=formatter(brand);
+  const settings=profile(workspace);
+  const original=identity(order,settings);
+  // A fresh request uses today's footer without rewriting issued documents.
+  const brand=request?{...original,footer:settings.footer}:original;
+  const formatMoney=formatter(brand);
   printBrand(brand);
   const quote = calculateQuote(input);
   const customer = { issued: quoteDate(savedAt ? new Date(savedAt) : undefined), ...input.customer };
@@ -3703,7 +3781,11 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
   };
   const metadata = [];
   if (customer.name) metadata.push(pair("Prepared for", customer.name));
-  if (customer.email) metadata.push(pair("Email", customer.email));
+  if (customer.email) {
+    const email=pair("Email",customer.email);
+    email.className="document-email";
+    metadata.push(email);
+  }
   if (customer.phone) metadata.push(pair("Phone", customer.phone));
   metadata.push(pair("Quote date", dateLabel(customer.issued)));
   if (customer.reference) metadata.push(pair("Quote reference", customer.reference));
@@ -3722,25 +3804,29 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
   byId("customer-quote-items").replaceChildren(...parts.map((part,i)=>{
     const row=element("tr");
     const product=element("td",part.product);
-    if(part.photo && input.items && !payment && !request){
-      const image=element("img",null,"item-photo");
-      image.src=part.photo;
-      image.alt=part.product;
-      product.prepend(image);
-    }
     descriptions[i].hidden=!part.description;
     product.append(descriptions[i]);
     row.append(product,element("td",part.quantity),element("td",formatMoney(part.priceCents)),
       element("td",formatMoney(part.priceCents*part.quantity)));
+    ["Qty","Unit price","Amount"].forEach((label,j)=>row.cells[j+1].dataset.label=label);
     return row;
   }));
   receiptPhotoTarget = null;
-  const photo = request ? request.photo : payment ? payment.photo : customer.photo;
-  setReceiptPhoto(byId("customer-product-image"), photo, input.product);
-  byId("receipt-photo-control").hidden = !payment && !request;
-  byId("receipt-photo-file").value = "";
-  byId("remove-receipt-photo").hidden = (!payment && !request) || !photo;
-  byId("receipt-photo-status").textContent = "";
+  const documentPayment=request||payment;
+  setReceiptPhoto(byId("customer-product-image"),null,"");
+  parts.forEach((part,i)=>{
+    const src=documentPayment
+      ? (i===0?documentPayment.photo:documentPayment.extraPhotos?.[i-1])
+      : part.photo||(i===0?customer.photo:null);
+    showProductPhoto(i,src);
+  });
+  byId("photo-item-label").hidden=!documentPayment||parts.length===1;
+  byId("photo-item").replaceChildren(...parts.map((part,i)=>new Option((i+1)+". "+part.product,i)));
+  byId("receipt-photo-control").hidden=!documentPayment;
+  applyPhotoSize(documentPayment?.photoSize);
+  byId("receipt-photo-file").value="";
+  selectPhotoItem();
+  if(!documentPayment)byId("remove-receipt-photo").hidden=true;
 
   const adjustments = [];
   if (quote.setupCents) adjustments.push(pair("Setup", formatMoney(quote.setupCents)));
@@ -3790,11 +3876,23 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
     : payment ? `Receipt ${payment.number}` : internal ? "Internal estimate" : "Customer quote";
   byId("customer-quote-footer").hidden = internal;
   const emailReceipt = byId("email-receipt");
-  emailReceipt.hidden = !payment && !request;
-  byId("email-receipt-pdf").hidden = !payment && !request;
-  byId("email-receipt-pdf").dataset.filename = request ? slug(brand)+"-payment-request" : payment ? `${slug(brand)}-receipt-${payment.number}` : "";
-  if (payment || request) emailReceipt.href = receiptEmailLink(input, quote, customer, payment, dateLabel, request, brand);
-  else emailReceipt.removeAttribute("href");
+  emailReceipt.hidden=internal;
+  byId("email-receipt-pdf").hidden=internal;
+  byId("download-customer-pdf").hidden=internal;
+  byId("customer-pdf-status").textContent="";
+  byId("print-customer-quote").textContent=internal?"Print / Save as PDF":"Print PDF";
+  const title=byId("customer-document-type").textContent;
+  const product=input.items?input.items[0].product+" and "+(input.items.length-1)+" more":input.product;
+  const safeName=text=>text.normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9]+/g,"-").slice(0,55).replace(/^-|-$/g,"");
+  const fileType=title.replace(/\b[a-z]/g,letter=>letter.toUpperCase());
+  byId("download-customer-pdf").dataset.filename=[brand.displayName,fileType,product].map(safeName).filter(Boolean).join("-");
+  if(payment||request)emailReceipt.href=receiptEmailLink(input,quote,customer,payment,dateLabel,request,brand);
+  else if(!internal){
+    const recipient=encodeURIComponent(customer.email||"").replace("%40","@");
+    const subject=brand.displayName+" quote for "+product;
+    const body=["Hello,","","Please find your quote for "+product+" attached.","Quote total: "+formatMoney(quote.customerTotalCents),customer.expiration&&"Valid through "+dateLabel(customer.expiration),"",brand.displayName,brand.footer].filter(v=>typeof v==="string").join("\r\n");
+    emailReceipt.href="mailto:"+recipient+"?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body);
+  }else emailReceipt.removeAttribute("href");
   const editor=byId("request-description");
   const restore=byId("restore-request-description");
   byId("request-description-editor").hidden=!request;
@@ -3841,7 +3939,7 @@ function previewCustomerQuote(input, returnView = "quote-view", savedAt, interna
       input.depositTerms && formatMoney(depositSplit(quote.customerTotalCents, input.depositTerms).upfront) + " deposit upfront"
     ].filter(Boolean).join(" · ");
   quotePreviewTrigger = document.activeElement;
-  document.title = byId("customer-document-type").textContent + " - " + input.product+" | "+brand.displayName;
+  document.title = title+" - "+input.product+" | "+brand.displayName;
   showView("customer-view");
   byId("customer-quote-heading").focus();
 }
@@ -3895,49 +3993,58 @@ function download(filename, type, text) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function downloadReceiptEmail() {
-  const button = byId("email-receipt-pdf");
-  const mailto = byId("email-receipt").getAttribute("href");
-  if (!mailto) return;
-  const name = button.dataset.filename;
-  const dlRows = id => Array.from(byId(id).children, row => Array.from(row.children, cell => cell.textContent));
-  const tableRows = id => Array.from(byId(id).rows, row => Array.from(row.cells, cell => cell.innerText));
-  const itemRows = tableRows("customer-quote-items").map(([item, quantity, rate, amount]) =>
-    [item, `${quantity} × ${rate}   |   ${amount}`]);
-  const shippingRows = tableRows("customer-shipping-rows").map(([label, quantity, amount]) =>
-    [label, `${quantity} items   |   ${amount}`]);
-  const logo = document.querySelector(".customer-logo");
-  const photoSrc = byId("customer-product-image").getAttribute("src");
-  const details = {
-    title: byId("customer-quote-heading").textContent, type: byId("customer-document-type").textContent,
-    business:documentIdentity, logo:documentIdentity.logo?logo:null,
-    sections: [
-      { heading: "Payment details", rows: dlRows("customer-quote-meta") },
-      { heading: "Order items", rows: itemRows },
-      { heading: "Shipping breakdown", rows: shippingRows },
-      { heading: "Payment summary", rows: dlRows("customer-quote-totals") },
-      { heading: documentIdentity.displayName, rows:[
-        ...(name.endsWith("-payment-request")&&documentIdentity.instructions?[["Payment instructions",documentIdentity.instructions]]:[]),
-        ...contacts.filter(k=>documentIdentity[k]).map(k=>[k,documentIdentity[k]])] },
-    ],
-  };
-  button.disabled = true;
-  try {
-    if(details.logo) await details.logo.decode();
-    if (photoSrc) {
-      const photo = new Image();
-      photo.src = photoSrc;
-      await photo.decode();
-      details.photo = photo;
-    }
-    const { receiptDraft, renderReceiptPdf } = await import("./receipt-mail.mjs");
-    const pdf = renderReceiptPdf(details);
-    download(`${name}.eml`, "message/rfc822", receiptDraft(mailto, pdf, `${name}.pdf`));
-  } catch (error) {
-    window.alert(`The attached draft could not be created. ${error.message}`);
-  } finally {
-    button.disabled = false;
+// Only the public paper goes to the local renderer. Never serialize the workspace.
+function paperSnapshot(node){
+  if(node.nodeType===Node.TEXT_NODE)return node.data;
+  const attrs={};
+  for(const key of ["id","class","hidden","alt","width","height","src","href","data-label","scope"]){
+    if(node.hasAttribute(key))attrs[key]=node.getAttribute(key);
   }
+  const children=Array.from(node.childNodes)
+    .filter(n=>n.nodeType===Node.TEXT_NODE||n.nodeType===Node.ELEMENT_NODE&&n.id!=="internal-quote-details")
+    .map(paperSnapshot);
+  return {tag:node.localName,attrs,children,accent:node.style.getPropertyValue("--quote-accent"),scale:node.style.getPropertyValue("--photo-scale")};
+}
+
+let lastPdf;
+async function customerPdf(name){
+  const body=JSON.stringify({name,paper:paperSnapshot(document.querySelector(".customer-paper"))});
+  const key=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(body));
+  const fingerprint=new Uint8Array(key).join("-");
+  if(lastPdf?.fingerprint===fingerprint)return lastPdf.pdf;
+  const response=await fetch("/customer.pdf",{method:"POST",headers:{"Content-Type":"application/json"},body});
+  if(!response.ok||!response.headers.get("Content-Type")?.startsWith("application/pdf"))
+    throw Error("Check the local PDF service and restart serve.ps1.");
+  const pdf=new Uint8Array(await response.arrayBuffer());
+  lastPdf={fingerprint,pdf};
+  return pdf;
+}
+
+async function exportCustomerPdf(mode){
+  if(!byId("internal-quote-details").hidden)return;
+  const controls=["download-customer-pdf","email-receipt-pdf","print-customer-quote"].map(byId);
+  const name=controls[0].dataset.filename;
+  const mailto=byId("email-receipt").href;
+  const status=byId("customer-pdf-status");
+  const viewer=mode==="print"?window.open("about:blank","_blank"):null;
+  if(viewer)viewer.opener=null;
+  controls.forEach(b=>b.disabled=true);
+  status.textContent="Preparing PDF…";
+  try{
+    const pdf=await customerPdf(name);
+    if(mode==="email"){
+      const {receiptDraft}=await import("./receipt-mail.mjs");
+      download(name+".eml","message/rfc822",receiptDraft(mailto,pdf,name+".pdf"));
+    }else if(viewer&&!viewer.closed){
+      const url=URL.createObjectURL(new Blob([pdf],{type:"application/pdf"}));
+      viewer.location.replace(url);
+      setTimeout(()=>URL.revokeObjectURL(url),300000);
+    }else download(name+".pdf","application/pdf",pdf);
+    status.textContent=mode==="print"?"Use the PDF viewer’s Print command.":"";
+  }catch(error){
+    viewer?.close();
+    status.textContent="PDF unavailable. "+error.message;
+  }finally{controls.forEach(b=>b.disabled=false)}
 }
 
 function csv(rows) {
@@ -4128,6 +4235,7 @@ function validateWorkspaceRecords(data) {
     if(item.cancelledAt!=null && (!item.acceptedAt || item.completedAt || item.stockRecordedAt || !Number.isFinite(Date.parse(item.cancelledAt)))) throw Error("Invalid cancelled job.");
     if (item.schedule) planSchedule(item.schedule);
     validateQuotePhoto(item.paymentRequestPhoto);
+    validateExtraPhotos(item.paymentRequestExtraPhotos,item.input);
     if (item.additionalShippingCents != null) orderPaymentTotal(item);
     if (item.actualJob) jobEconomics(item);
     paymentRows(item).forEach(checkEntry);
@@ -4674,11 +4782,12 @@ byId("back-from-customer").addEventListener("click", event => {
   else document.querySelector('[data-view="' + view + '"]')?.focus();
   quotePreviewTrigger = null;
 });
-byId("print-customer-quote").addEventListener("click", () => window.print());
+byId("print-customer-quote").onclick=()=>byId("internal-quote-details").hidden?exportCustomerPdf("print"):window.print();
 byId("receipt-photo-file").addEventListener("change", async event => {
   const field = event.target;
   const file = field.files[0];
   const target = receiptPhotoTarget;
+  const productIndex=byId("photo-item").selectedIndex;
   if (!file || !target) return;
   const status = byId("receipt-photo-status");
   field.disabled = true;
@@ -4686,7 +4795,7 @@ byId("receipt-photo-file").addEventListener("change", async event => {
   try {
     const photo = await makeThumbnail(file, 900);
     validateQuotePhoto(photo);
-    await savePaymentDocumentPhoto(target, photo);
+    await savePaymentDocumentPhoto(target,{photo,productIndex});
   } catch (error) {
     if (receiptPhotoTarget === target) status.textContent = error.message;
   } finally {
@@ -4697,13 +4806,14 @@ byId("receipt-photo-file").addEventListener("change", async event => {
 byId("remove-receipt-photo").addEventListener("click", async () => {
   if (!receiptPhotoTarget) return;
   try {
-    await savePaymentDocumentPhoto(receiptPhotoTarget, null);
+    await savePaymentDocumentPhoto(receiptPhotoTarget,{photo:null});
     byId("receipt-photo-file").focus();
   } catch (error) {
     byId("receipt-photo-status").textContent = error.message;
   }
 });
-byId("email-receipt-pdf").addEventListener("click", downloadReceiptEmail);
+byId("email-receipt-pdf").onclick=()=>exportCustomerPdf("email");
+byId("download-customer-pdf").onclick=()=>exportCustomerPdf("download");
 byId("export-backup").addEventListener("click", safely(async () =>
   download("dacha-craft-backup.json", "application/json", JSON.stringify(await bundle(workspace), null, 2))));
 byId("import-backup").addEventListener("change", async event => {
@@ -6620,7 +6730,7 @@ async function initializeBackups(){
 const settings=byId("business-form");
 const field=k=>settings.elements.namedItem(k);
 const businessStatus=byId("business-status");
-let dirty=false, logoDraft="", uploadId=0, documentIdentity;
+let dirty=false, logoDraft="", uploadId=0;
 function brandImage(img,p){
   img.hidden=!p.logo;
   if(p.logo) img.src=p.logo;
@@ -6639,11 +6749,12 @@ function footerFor(node,p){
   if(p.footer) node.append(element("span",p.footer));
 }
 function printBrand(p){
-  documentIdentity=p;
   const paper=document.querySelector(".customer-paper");
   paper.style.setProperty("--quote-accent",p.accent);
   brandImage(paper.querySelector(".customer-logo"),p);
-  paper.querySelector(".brand-name").textContent=p.displayName;
+  const name=paper.querySelector(".brand-name");
+  name.hidden=Boolean(p.logo);
+  name.textContent=p.displayName;
   footerFor(byId("customer-quote-footer"),p);
 }
 function applyBusiness(){
@@ -6691,17 +6802,22 @@ function sampleBusiness(changed=true){
     const img=element("img");
     brandImage(img,brand);
     box.style.setProperty("--quote-accent",p.accent);
-    box.append(img,element("h3",p.displayName),element("strong",kind.value),
+    box.append(brand.logo?img:element("h3",p.displayName),element("strong",kind.value),
       element("p","Wallet × 1 · "+fmt(total/2)+"\nLuggage tag × 2 · "+fmt(total/2)),
       element("strong","Total · "+fmt(total)+" "+p.currency));
-    if(!kind.selectedIndex){
+    const sample=kind.value;
+    if(sample==="Customer quote"){
       if(terms.customer.expiration) box.append(element("p","Valid through "+terms.customer.expiration));
       if(p.leadTime) box.append(element("p",p.leadTime));
     }
-    if(terms.depositTerms||kind.selectedIndex) box.append(element("p",
+    if(sample==="Payment request"){
+      const paid=terms.depositTerms?split.upfront:0;
+      if(paid)box.append(element("p","Example deposit received · "+fmt(paid)));
+      box.append(element("p","Due now · "+fmt(total-paid)+" "+p.currency));
+    }else if(terms.depositTerms||sample!=="Customer quote") box.append(element("p",
       (!terms.depositTerms?"Example with 50% deposit\n":"")+
-      (kind.selectedIndex===2?"Received ":"Deposit due ")+fmt(split.upfront)+"\nDue on completion "+fmt(split.onCompletion)));
-    if(p.instructions&&kind.selectedIndex!==2) box.append(element("p",p.instructions));
+      (sample==="Receipt"?"Received ":"Deposit due ")+fmt(split.upfront)+"\nDue on completion "+fmt(split.onCompletion)));
+    if(p.instructions&&sample!=="Receipt") box.append(element("p",p.instructions));
     const footer=element("footer",null,"customer-footer");
     footerFor(footer,brand);
     box.append(footer);

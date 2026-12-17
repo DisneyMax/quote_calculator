@@ -1,6 +1,46 @@
 param([ValidateRange(1024, 65535)][int]$Port = 8765)
 
 $ErrorActionPreference = 'Stop'
+function Write-CustomerPdf($context) {
+    $request = $context.Request
+    $response = $context.Response
+    if ($request.Headers['Origin'] -ne "http://localhost:$Port" -or
+        $request.ContentType -ne 'application/json' -or $request.ContentLength64 -le 0 -or
+        $request.ContentLength64 -gt 24MB) {
+        $response.StatusCode = 403
+        return
+    }
+    $worker = New-Object System.Diagnostics.Process
+    $buffer = New-Object System.IO.MemoryStream
+    try {
+        $worker.StartInfo.FileName = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+        $worker.StartInfo.WorkingDirectory = $PSScriptRoot
+        $worker.StartInfo.Arguments = 'server/customer-pdf.mjs'
+        $worker.StartInfo.UseShellExecute = $false
+        $worker.StartInfo.CreateNoWindow = $true
+        $worker.StartInfo.RedirectStandardInput = $true
+        $worker.StartInfo.RedirectStandardOutput = $true
+        [void]$worker.Start()
+        $copy = $worker.StandardOutput.BaseStream.CopyToAsync($buffer)
+        $request.InputStream.CopyTo($worker.StandardInput.BaseStream)
+        $worker.StandardInput.Close()
+        if (-not $worker.WaitForExit(45000)) {
+            $worker.Kill()
+            throw 'PDF generation timed out.'
+        }
+        $copy.GetAwaiter().GetResult() | Out-Null
+        if ($worker.ExitCode -ne 0 -or $buffer.Length -eq 0) { throw 'PDF generation failed.' }
+        $response.ContentType = 'application/pdf'
+        $response.Headers['Cache-Control'] = 'no-store'
+        $response.ContentLength64 = $buffer.Length
+        $buffer.WriteTo($response.OutputStream)
+    } catch {
+        $response.StatusCode = 500
+    } finally {
+        $worker.Dispose()
+        $buffer.Dispose()
+    }
+}
 $files = @{
     '/' = 'index.html'
     '/help.html' = 'help.html'
@@ -51,7 +91,9 @@ try {
             $path = $context.Request.Url.AbsolutePath
             $file = $files[$path]
             if ($path -cmatch '^/quotes/[^/]+$') { $file = 'index.html' }
-            if ($context.Request.HttpMethod -ne 'GET') {
+            if ($path -eq '/customer.pdf' -and $context.Request.HttpMethod -eq 'POST') {
+                Write-CustomerPdf $context
+            } elseif ($context.Request.HttpMethod -ne 'GET') {
                 $context.Response.StatusCode = 405
             } elseif ($null -eq $file) {
                 $context.Response.StatusCode = 404

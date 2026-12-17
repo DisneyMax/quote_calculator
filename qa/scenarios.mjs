@@ -15,6 +15,32 @@ const download=async(p,selector,encoding="utf8")=>{
   const [file]=await Promise.all([p.waitForEvent('download'),p.click(selector)]);
   return readFileSync(await file.path(),encoding);
 };
+async function checkCustomerPdf(p,expected){
+  const [file]=await Promise.all([p.waitForEvent('download'),p.click('#download-customer-pdf')]);
+  const name=file.suggestedFilename();
+  assert.match(name,/^[A-Za-z0-9-]+\.pdf$/);
+  const pdf=readFileSync(await file.path());
+  const email=await download(p,'#email-receipt-pdf');
+  assert.ok(email.includes('filename="'+name+'"'));
+  const payload=email.split('Content-Disposition: attachment;')[1].split(/\r?\n\r?\n/)[1].split(/\r?\n--/)[0];
+  assert.ok(Buffer.from(payload,'base64').equals(pdf));
+  const info=await p.evaluate(async bytes=>{
+    const lib=await import('/vendor/pdfjs/pdf.min.mjs');
+    lib.GlobalWorkerOptions.workerSrc='/vendor/pdfjs/pdf.worker.min.mjs';
+    const doc=await lib.getDocument({data:Uint8Array.from(atob(bytes),c=>c.charCodeAt(0)),isEvalSupported:false}).promise;
+    const result={text:'',links:[]};
+    for(let i=1;i<=doc.numPages;i++){
+      const page=await doc.getPage(i);
+      result.text+=(await page.getTextContent()).items.map(t=>t.str).join(' ');
+      result.links.push(...(await page.getAnnotations()).map(a=>a.url));
+    }
+    await doc.destroy();
+    return result;
+  },pdf.toString('base64'));
+  assert.ok(info.text.replace(/\s+/g,' ').includes(expected),info.text);
+  assert.doesNotMatch(info.text,/localhost|Production costs|Internal estimate/);
+  assert.ok(info.links.some(link=>link?.includes('instagram.com/dacha.craft')));
+}
 const run=(p,id)=>p.evaluate(async id=>{
   const g=id=>document.getElementById(id);
   const c=id=>g(id).click();
@@ -194,7 +220,7 @@ const run=(p,id)=>p.evaluate(async id=>{
       HTMLAnchorElement.prototype.click=click;
       return await blob.text()};
     const pdf=await report();
-    check(pdf.includes("application/pdf")&&pdf.includes("maker-one-receipt-1.pdf"),'pdf');
+    check(pdf.includes("application/pdf")&&/maker-one-receipt-1-.+\.pdf/i.test(pdf),'pdf');
     c("back-from-customer");
     nav("settings");
     biz.displayName.value='New shop';
@@ -960,8 +986,16 @@ scenario('PHOTOS','Save an image and area range with leather. Attach a finished 
   await p.click('#material-submit');
   await saveOrder(p);
   await action(p,'#saved-quotes','Mark accepted');
+  const footer='Thank you for supporting our studio.';
+  await nav(p,'settings');
+  await fill(p,'business-form',{footer});
+  await p.click('#business-save');
+  await nav(p,'quotes');
   await action(p,'#saved-quotes','Preview payment request');
   await p.click('#preview-payment-request');
+  await contains(p,'#customer-quote-footer',footer);
+  assert.ok(new URL(await p.getAttribute('#email-receipt','href')).searchParams.get('body').includes(footer));
+  await checkCustomerPdf(p,footer);
   await p.setInputFiles('#receipt-photo-file','assets/dacha-craft-logo.jpg');
   await p.waitForSelector('#customer-product-image');
   await p.click('#remove-receipt-photo');
@@ -969,6 +1003,7 @@ scenario('PHOTOS','Save an image and area range with leather. Attach a finished 
   const data=await state(p);
   assert.ok(data.materials[0].photo&&data.materials[0].purchasePlus);
   assert.ok(!data.quotes[0].paymentRequestPhoto);
+  assert.ok(!data.quotes[0].business?.footer);
 });
 scenario('PORTABLE','Download a self-contained JSON backup, trigger a manual recovery point and reject corrupted imports without overwriting a quote.',async p=>{
   await saveOrder(p);
@@ -1171,9 +1206,15 @@ scenario('BRAND','Change public visibility, inspect all three branding samples, 
   await p.click('#blank-maker');
   await fill(p,'business-form',{displayName:'Sample studio',email:'public@example.test',phone:'5551234567',channel:'Craft fair',fee:3,footer:'Thank you'});
   await p.check('#business-form [name=show-email]');
-  for(const text of ['Deposit request','Receipt','Customer quote']){
+  await fill(p,'business-form',{instructions:'Pay by bank transfer'});
+  for(const text of ['Deposit request','Payment request','Receipt','Customer quote']){
     await p.selectOption('#sample-kind',text);
     await contains(p,'#brand-preview',text);
+    if(text==='Payment request'){
+      await contains(p,'#brand-preview','Due now');
+      await contains(p,'#brand-preview','Pay by bank transfer');
+    }
+    if(text==='Receipt')assert.doesNotMatch(await p.innerText('#brand-preview'),/Pay by bank transfer/);
     await contains(p,'#brand-preview','public@example.test');
     assert.doesNotMatch(await p.innerText('#brand-preview'),/5551234567/);
   }
@@ -1197,9 +1238,19 @@ scenario('DOCUMENT','Save a receipt photo, reopen it, download the actual draft 
   await action(p,'#saved-quotes','View receipts');
   await p.setInputFiles('#receipt-photo-file','assets/dacha-craft-logo.jpg');
   await p.waitForSelector('#customer-product-image');
+  const height=async()=> (await p.locator('#customer-product-image').boundingBox()).height;
+  const initialHeight=await height();
+  await p.selectOption('#photo-size','150');
+  await contains(p,'#receipt-photo-status','Photo size saved');
+  assert.ok(await height()>initialHeight);
+  await p.emulateMedia({media:'print'});
+  assert.ok(await height()>initialHeight);
+  await p.emulateMedia({media:'screen'});
   await p.click('#back-from-customer');
   await action(p,'#saved-quotes','View receipts');
   await p.waitForSelector('#customer-product-image');
+  assert.equal(await p.inputValue('#photo-size'),'150');
+  await checkCustomerPdf(p,'Studio wallet');
   const email=await download(p,'#email-receipt-pdf');
   const payload=email.split('Content-Disposition: attachment;')[1].split(/\r?\n\r?\n/)[1].split(/\r?\n--/)[0];
   const pdf=Buffer.from(payload,'base64');
@@ -1829,6 +1880,17 @@ scenario('QUEUE','Advance through filtered purchases after a valid save only.',a
 },375);
 
 scenario('GUIDE','Reach local help by keyboard without losing edits.',async p=>{
+  for(const width of [1280,375]){
+    await p.setViewportSize({width,height:900});
+    for(const page of ['dashboard','materials']){
+      await nav(p,page);
+      const link=p.locator('.guide-link:visible').first();
+      const box=await link.boundingBox();
+      const title=await p.locator('h1:visible').first().boundingBox();
+      assert.ok(Math.abs(box.x-title.x-title.width-12)<1 && box.x+box.width<=width);
+      assert.ok(Math.abs(box.y+box.height/2-title.y-title.height/2)<1);
+    }
+  }
   const check=async selector=>{
     const link=p.locator(selector+' .guide-link').first();
     const url=p.url();
@@ -1859,3 +1921,75 @@ scenario('GUIDE','Reach local help by keyboard without losing edits.',async p=>{
   await check('#book-form');
   assert.equal(await p.inputValue('#book-form [name=vendor]'),'Unsaved');
 },375);
+
+scenario('ITEMPHOTOS','Check card placement and separate finished thumbnails by product and document.',async p=>{
+  const file='assets/dacha-craft-logo.jpg';
+  await expose(p,'#load-sample');
+  await p.click('#load-sample');
+  await expose(p,'#quote-email');
+  await p.fill('#quote-email','customer.name27@example.com');
+  await p.setInputFiles('#quote-photo-file',file);
+  await p.waitForFunction(()=>!document.querySelector('#quote-photo-preview').hidden);
+  await p.click('#preview-customer-quote');
+  await p.waitForSelector('#customer-product-image');
+  for(const media of ['screen','print']){
+    await p.emulateMedia({media});
+    const image=await p.locator('#customer-product-image').boundingBox();
+    const cell=await p.locator('#customer-quote-items td').first().boundingBox();
+    assert.ok(image.x+image.width<=cell.x);
+    assert.ok(await p.locator('.document-email dd').evaluate(d=>{const r=document.createRange();r.selectNodeContents(d);return r.getClientRects().length===1}));
+  }
+  await p.emulateMedia({media:'screen'});
+  await p.click('#back-from-customer');
+  await expose(p,'#save-product-recipe');
+  await p.click('#save-product-recipe');
+  await p.waitForFunction(()=>document.querySelector('#pick-product').options.length>1);
+  await p.selectOption('#pick-product',{index:1});
+  await p.click('#add-order-item');
+  await p.fill('#order-extras [data-item=product]','Extra tag');
+  await p.click('#preview-customer-quote');
+  await checkCustomerPdf(p,'Extra tag');
+  const thumbs=p.locator('#customer-quote-items .item-photo');
+  assert.ok(await p.isVisible('.customer-logo'));
+  assert.ok(await p.isHidden('.customer-masthead .brand-name'));
+  assert.equal(await thumbs.count(),2);
+  await p.click('#back-from-customer');
+  await p.click('#finalize-quote');
+  await action(p,'#saved-quotes','Mark accepted');
+  const openRequest=async()=>{
+    await action(p,'#saved-quotes','Preview payment request');
+    await p.click('#preview-payment-request');
+    await p.waitForSelector('#photo-item');
+  };
+  await openRequest();
+  assert.equal(await thumbs.count(),0);
+  await p.selectOption('#photo-item','1');
+  await p.setInputFiles('#receipt-photo-file',file);
+  await thumbs.first().waitFor();
+  await p.selectOption('#photo-size','175');
+  await contains(p,'#receipt-photo-status','Photo size saved');
+  await p.click('#back-from-customer');
+  await openRequest();
+  assert.equal(await p.inputValue('#photo-size'),'175');
+  assert.equal(await thumbs.first().getAttribute('alt'),'Extra tag');
+  await p.click('#back-from-customer');
+  await action(p,'#saved-quotes','Record payment');
+  await p.click('#use-full-payment-balance');
+  await p.locator('#quote-payment-form button').last().click();
+  await action(p,'#saved-quotes','View receipts');
+  assert.equal(await thumbs.count(),0);
+  assert.equal(await p.inputValue('#photo-size'),'100');
+  assert.ok(await p.isHidden('#photo-size-label'));
+  for(const idx of ['0','1']){
+    await p.selectOption('#photo-item',idx);
+    await p.setInputFiles('#receipt-photo-file',file);
+    await thumbs.nth(Number(idx)).waitFor();
+  }
+  await p.reload();
+  await nav(p,'quotes');
+  await action(p,'#saved-quotes','View receipts');
+  assert.equal(await thumbs.count(),2);
+  assert.match(await download(p,'#email-receipt-pdf'),/application\/pdf/);
+  await p.setViewportSize({width:375,height:900});
+  assert.ok(await p.locator('.document-products').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+});

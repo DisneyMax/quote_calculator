@@ -111,3 +111,4 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 
 | QUEUE | Review two open invoices with Save and review next. | Invalid dates prevent advance. The last save announces completion. |
 | GUIDE | Follow Help from unsaved forms, a job and calendar. | All local targets resolve in a separate tab and edits remain intact. |
+| ITEMPHOTOS | Print a single product and reopen multi-item payment documents. | Email fits, the card stays together and thumbnails follow their own product and document. |
