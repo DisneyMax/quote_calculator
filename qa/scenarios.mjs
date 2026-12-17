@@ -11,10 +11,36 @@ const contains=async(p,selector,s)=>{
 const fill=async(p,form,values)=>{
   for(const [name,value] of Object.entries(values))await p.fill('#'+form+' [name="'+name+'"]',String(value));
 };
-const download=async(p,selector)=>{
+const download=async(p,selector,encoding="utf8")=>{
   const [file]=await Promise.all([p.waitForEvent('download'),p.click(selector)]);
-  return readFileSync(await file.path(),'utf8');
+  return readFileSync(await file.path(),encoding);
 };
+async function checkCustomerPdf(p,expected){
+  const [file]=await Promise.all([p.waitForEvent('download'),p.click('#download-customer-pdf')]);
+  const name=file.suggestedFilename();
+  assert.match(name,/^[A-Za-z0-9-]+\.pdf$/);
+  const pdf=readFileSync(await file.path());
+  const email=await download(p,'#email-receipt-pdf');
+  assert.ok(email.includes('filename="'+name+'"'));
+  const payload=email.split('Content-Disposition: attachment;')[1].split(/\r?\n\r?\n/)[1].split(/\r?\n--/)[0];
+  assert.ok(Buffer.from(payload,'base64').equals(pdf));
+  const info=await p.evaluate(async bytes=>{
+    const lib=await import('/vendor/pdfjs/pdf.min.mjs');
+    lib.GlobalWorkerOptions.workerSrc='/vendor/pdfjs/pdf.worker.min.mjs';
+    const doc=await lib.getDocument({data:Uint8Array.from(atob(bytes),c=>c.charCodeAt(0)),isEvalSupported:false}).promise;
+    const result={text:'',links:[]};
+    for(let i=1;i<=doc.numPages;i++){
+      const page=await doc.getPage(i);
+      result.text+=(await page.getTextContent()).items.map(t=>t.str).join(' ');
+      result.links.push(...(await page.getAnnotations()).map(a=>a.url));
+    }
+    await doc.destroy();
+    return result;
+  },pdf.toString('base64'));
+  assert.ok(info.text.replace(/\s+/g,' ').includes(expected),info.text);
+  assert.doesNotMatch(info.text,/localhost|Production costs|Internal estimate|Next follow-up|Mark as sent/);
+  assert.ok(info.links.some(link=>link?.includes('instagram.com/dacha.craft')));
+}
 const run=(p,id)=>p.evaluate(async id=>{
   const g=id=>document.getElementById(id);
   const c=id=>g(id).click();
@@ -194,7 +220,7 @@ const run=(p,id)=>p.evaluate(async id=>{
       HTMLAnchorElement.prototype.click=click;
       return await blob.text()};
     const pdf=await report();
-    check(pdf.includes("application/pdf")&&pdf.includes("maker-one-receipt-1.pdf"),'pdf');
+    check(pdf.includes("application/pdf")&&/maker-one-receipt-1-.+\.pdf/i.test(pdf),'pdf');
     c("back-from-customer");
     nav("settings");
     biz.displayName.value='New shop';
@@ -416,7 +442,7 @@ scenario('MAIL',"Edit, clear and restore request descriptions without changing t
 scenario('RESTORE',"Cancel and then restore an earlier workspace with the original payment and historical logo.",async page=>{
   const {point,old}=await run(page,'RESTORE');
   const other=await page.context().newPage();
-  await other.goto('/quotes');
+  await other.goto('/settings');
   await other.click('#data-backup summary');
   await other.selectOption('#recovery-list',point);
   await other.click('#recover-point');
@@ -960,8 +986,16 @@ scenario('PHOTOS','Save an image and area range with leather. Attach a finished 
   await p.click('#material-submit');
   await saveOrder(p);
   await action(p,'#saved-quotes','Mark accepted');
+  const footer='Thank you for supporting our studio.';
+  await nav(p,'settings');
+  await fill(p,'business-form',{footer});
+  await p.click('#business-save');
+  await nav(p,'quotes');
   await action(p,'#saved-quotes','Preview payment request');
   await p.click('#preview-payment-request');
+  await contains(p,'#customer-quote-footer',footer);
+  assert.ok(new URL(await p.getAttribute('#email-receipt','href')).searchParams.get('body').includes(footer));
+  await checkCustomerPdf(p,footer);
   await p.setInputFiles('#receipt-photo-file','assets/dacha-craft-logo.jpg');
   await p.waitForSelector('#customer-product-image');
   await p.click('#remove-receipt-photo');
@@ -969,10 +1003,14 @@ scenario('PHOTOS','Save an image and area range with leather. Attach a finished 
   const data=await state(p);
   assert.ok(data.materials[0].photo&&data.materials[0].purchasePlus);
   assert.ok(!data.quotes[0].paymentRequestPhoto);
+  assert.ok(!data.quotes[0].business?.footer);
 });
 scenario('PORTABLE','Download a self-contained JSON backup, trigger a manual recovery point and reject corrupted imports without overwriting a quote.',async p=>{
   await saveOrder(p);
+  await nav(p,'settings');
   await p.click('#data-backup summary');
+  assert.equal(await p.locator('#saved-view #data-backup').count(),0);
+  assert.ok(await p.isVisible('#settings-view #export-backup'));
   const original=(await state(p)).quotes;
   assert.deepEqual(JSON.parse(await download(p,'#export-backup')).quotes,original);
   await p.click('#backup-now');
@@ -1058,6 +1096,10 @@ scenario('SHIP','Move a packed shipment from Today to shipped, retain tracking a
   await p.locator('#shipment-dates input[type=text],#shipment-dates input:not([type])').last().fill('TRACK-1');
   await p.locator('#schedule-form').evaluate(f=>f.requestSubmit());
   await p.waitForSelector('#schedule-dialog',{state:'hidden'});
+  await nav(p,'quotes');
+  await p.click('#packed');
+  await p.click('#awaiting');
+  await contains(p,'#saved-quotes','Ready to ship');
   await nav(p,'today');
   await p.selectOption('#today-filter','ship');
   await contains(p,'#today-list','Studio wallet');
@@ -1067,6 +1109,10 @@ scenario('SHIP','Move a packed shipment from Today to shipped, retain tracking a
   await p.waitForSelector('#schedule-dialog',{state:'hidden'});
   assert.doesNotMatch(await p.innerText('#today-list'),/Studio wallet/);
   assert.equal((await state(p)).quotes[0].schedule.shipments[0].tracking,'TRACK-1');
+  await nav(p,'quotes');
+  await contains(p,'#saved-quotes','No matching');
+  await p.click('#clear-jobs');
+  await contains(p,'#saved-quotes','Studio wallet');
 });
 scenario('CONFLICT','Keep draft edits when another tab adds a material. Review and reapply both independent changes without losing either record.',async p=>{
   await nav(p,'quote');
@@ -1086,6 +1132,7 @@ scenario('CONFLICT','Keep draft edits when another tab adds a material. Review a
 });
 scenario('FOLDER','Connect a disposable browser directory, verify a daily JSON copy with the saved quote, disconnect and keep the file.',async p=>{
   await saveOrder(p);
+  await nav(p,'settings');
   await p.click('#data-backup summary');
   await p.evaluate(()=>{
     window.showDirectoryPicker=async()=>navigator.storage.getDirectory();
@@ -1159,9 +1206,15 @@ scenario('BRAND','Change public visibility, inspect all three branding samples, 
   await p.click('#blank-maker');
   await fill(p,'business-form',{displayName:'Sample studio',email:'public@example.test',phone:'5551234567',channel:'Craft fair',fee:3,footer:'Thank you'});
   await p.check('#business-form [name=show-email]');
-  for(const text of ['Deposit request','Receipt','Customer quote']){
+  await fill(p,'business-form',{instructions:'Pay by bank transfer'});
+  for(const text of ['Deposit request','Payment request','Receipt','Customer quote']){
     await p.selectOption('#sample-kind',text);
     await contains(p,'#brand-preview',text);
+    if(text==='Payment request'){
+      await contains(p,'#brand-preview','Due now');
+      await contains(p,'#brand-preview','Pay by bank transfer');
+    }
+    if(text==='Receipt')assert.doesNotMatch(await p.innerText('#brand-preview'),/Pay by bank transfer/);
     await contains(p,'#brand-preview','public@example.test');
     assert.doesNotMatch(await p.innerText('#brand-preview'),/5551234567/);
   }
@@ -1185,9 +1238,19 @@ scenario('DOCUMENT','Save a receipt photo, reopen it, download the actual draft 
   await action(p,'#saved-quotes','View receipts');
   await p.setInputFiles('#receipt-photo-file','assets/dacha-craft-logo.jpg');
   await p.waitForSelector('#customer-product-image');
+  const height=async()=> (await p.locator('#customer-product-image').boundingBox()).height;
+  const initialHeight=await height();
+  await p.selectOption('#photo-size','150');
+  await contains(p,'#receipt-photo-status','Photo size saved');
+  assert.ok(await height()>initialHeight);
+  await p.emulateMedia({media:'print'});
+  assert.ok(await height()>initialHeight);
+  await p.emulateMedia({media:'screen'});
   await p.click('#back-from-customer');
   await action(p,'#saved-quotes','View receipts');
   await p.waitForSelector('#customer-product-image');
+  assert.equal(await p.inputValue('#photo-size'),'150');
+  await checkCustomerPdf(p,'Studio wallet');
   const email=await download(p,'#email-receipt-pdf');
   const payload=email.split('Content-Disposition: attachment;')[1].split(/\r?\n\r?\n/)[1].split(/\r?\n--/)[0];
   const pdf=Buffer.from(payload,'base64');
@@ -1199,6 +1262,7 @@ scenario('DOCUMENT','Save a receipt photo, reopen it, download the actual draft 
 });
 scenario('RECOVER','Restore a portable backup in a clean browser, check the quoted amount after reload and retain the original tab.',async p=>{
   await saveOrder(p);
+  await nav(p,'settings');
   await p.click('#data-backup summary');
   const buffer=Buffer.from(await download(p,'#export-backup'));
   const other=await p.context().browser().newPage();
@@ -1207,7 +1271,8 @@ scenario('RECOVER','Restore a portable backup in a clean browser, check the quot
     await other.goto(p.url());
     await other.click('#data-backup summary');
     await other.setInputFiles('#recover-file',{name:'snapshot.json',mimeType:'application/json',buffer});
-    await other.click('#apply-quote-review');
+    await Promise.all([other.waitForEvent('load'),other.click('#apply-quote-review')]);
+    await nav(other,'quotes');
     await other.getByText('Studio wallet',{exact:true}).first().waitFor();
     assert.deepEqual((await state(other)).quotes,(await state(p)).quotes);
   }finally{await other.close()}
@@ -1267,14 +1332,28 @@ scenario('MATCH','Match a deposit to an existing job and pair card payments with
   await bankTab(p,'inbox');
   await button(p,'Pair transfer');
   await contains(p,'#bank-inbox-list','1 pending');
+  await p.click('#unmatched');
+  assert.equal(await p.locator('#bank-inbox-list .bank-card').count(),1);
   await button(p,'Match record');
   await contains(p,'#bank-inbox-list','0 pending');
+  assert.equal(await p.locator('#bank-inbox-list .bank-card').count(),0);
+  await p.click('#clear-books');
   await p.locator('#bank-inbox-list summary').filter({hasText:'ABC1'}).click();
   await button(p,'Undo match');
   await contains(p,'#bank-inbox-list','1 pending');
   assert.equal((await state(p)).quotes[0].payments.length,1);
   await nav(p,'quotes');
+  await p.click('#awaiting');
   await contains(p,'#saved-quotes','$150.00');
+  await p.click('#saved-quotes a.saved-quote-title');
+  await p.waitForURL('**/quotes/*');
+  await p.goBack();
+  assert.equal(await p.getAttribute('#awaiting','aria-pressed'),'true');
+  await action(p,'#saved-quotes','Record payment');
+  await fill(p,'quote-payment-form',{amount:150,method:'Cash'});
+  await p.locator('#quote-payment-form').evaluate(f=>f.requestSubmit());
+  await p.waitForSelector('#quote-payment-dialog',{state:'hidden'});
+  await contains(p,'#saved-quotes','No matching');
 });
 
 scenario('EXPENSE','Suggest a category, require an exact split and review a personal receipt without changing business cash.',async p=>{
@@ -1332,7 +1411,7 @@ scenario('CLOSE','Reconcile a card purchase, export evidence and restore the lin
   const evidence=JSON.parse(await download(p,'#bank-package'));
   assert.equal(evidence.entries.length,1);
   assert.deepEqual(Buffer.from(Object.values(evidence.documents)[0],'base64'),readFileSync('assets/dacha-craft-logo.jpg'));
-  await nav(p,'quotes');
+  await nav(p,'settings');
   await p.click('#data-backup summary');
   const buffer=Buffer.from(await download(p,'#export-backup'));
   const target=await p.context().browser().newPage();
@@ -1601,3 +1680,390 @@ scenario('BOOKALIGN','Keep bookkeeping actions aligned for short and wrapping pr
     }
   }
 });
+
+async function supplierDocument(p,order,total='20.00',paid=true,confirmation=false){
+  const tab=await p.context().newPage();
+  try{
+    const lines=confirmation?['BuckleGuy order ID is '+order,'Tue, Dec 1, 2026','Order Details:','Brass rivets 25 pack','Quantity: 2 $20.00']:
+      ['BuckleGuy Invoice for Order: #'+order,'Order Date: 12/01/2026','Order Items','2 BX1 Brass Rivets 25 pack $10.00 $20.00'];
+    lines.push('Subtotal $20.00',(paid?'Total paid $':'Total $')+total);
+    await tab.setContent('<pre>'+lines.join('\n')+'</pre>');
+    return {name:order+(confirmation?'-order':'-invoice')+'.pdf',mimeType:'application/pdf',buffer:await tab.pdf()};
+  }finally{await tab.close()}
+}
+scenario('RECEIPTS','Review paid and unpaid supplier documents before committing purchases.',async p=>{
+  await nav(p,'materials');
+  await p.click('#material-import-panel summary');
+  const batch=await Promise.all([supplierDocument(p,'BG100','20.00',true,true),supplierDocument(p,'BG200'),supplierDocument(p,'BG300','20.00',false)]);
+  const upload=files=>p.setInputFiles('#material-import-files',files);
+  await upload(batch);
+  await contains(p,'#receipt-rows','BG300');
+  assert.equal((await state(p))?.transactions.length??0,0);
+  await p.click('#cancel-receipts');
+  assert.equal((await state(p))?.transactions.length??0,0);
+  assert.equal(await p.evaluate(async()=> (await indexedDB.databases()).some(db=>db.name==='dacha-documents')),false);
+  await upload(batch);
+  await contains(p,'#receipt-rows','BG300');
+  const cards=p.locator('.receipt-card');
+  assert.equal(await cards.count(),3);
+  assert.ok(await p.locator('#receipt-review').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  assert.equal(await cards.nth(1).locator('[data-paid]').inputValue(),'2026-12-01');
+  assert.equal(await cards.last().locator('[data-paid]').inputValue(),'');
+  await cards.nth(1).locator('[data-account]').fill('Cash');
+  await cards.nth(1).locator('[data-paid]').fill('2026-12-03');
+  await p.fill('#material-import-account','Card');
+  await contains(p,'#receipt-feedback','1 needs review');
+  await p.evaluate(()=>{const b=document.querySelector('#confirm-receipts');b.click();b.click()});
+  await contains(p,'#receipt-result','Saved 3');
+  const saved=await state(p);
+  assert.equal(saved.materials.length,0);
+  assert.deepEqual(saved.transactions.map(t=>[t.account,t.paid,t.review]),[['Card','2026-12-01',false],['Cash','2026-12-03',false],['','',true]]);
+  await upload([batch[0],await supplierDocument(p,'BG100','21.00',false)]);
+  await contains(p,'#receipt-rows','conflicting');
+  await p.click('#confirm-receipts');
+  await contains(p,'#receipt-result','Saved 1');
+  const current=(await state(p)).transactions;
+  assert.equal(current.length,3);
+  const first=current.find(t=>t.order==='BG100');
+  assert.equal(first.files.length,2);
+  assert.equal(first.cents,2000);
+  assert.ok(first.pendingEvidence);
+  await upload(batch[0]);
+  await contains(p,'#receipt-feedback','already recorded');
+  assert.ok(await p.isDisabled('#confirm-receipts'));
+},375);
+
+scenario('POSTING','Open the current material purchase and download an older supplier document.',async p=>{
+  await nav(p,'materials');
+  await p.click('#material-import-panel summary');
+  const original=await supplierDocument(p,'OLD');
+  const latest=await supplierDocument(p,'NEW','20.00',false);
+  for(const file of [original,latest]){
+    await p.setInputFiles('#material-import-files',file);
+    await p.waitForSelector('#receipt-rows article');
+    await p.fill('#material-import-account','Card');
+    await p.click('#confirm-receipts');
+    await p.waitForSelector('#receipt-review',{state:'hidden'});
+    if(file===latest)await p.selectOption('#material-import-list select',(await state(p)).materials[0].id);
+    await p.click('#save-material-import');
+    await p.waitForSelector('#material-import-list button',{state:'hidden'});
+    await contains(p,'.material-posting',file===original?'Purchase recorded':'Needs review');
+  }
+  assert.equal((await state(p)).materials.length,1);
+  await p.reload();
+  await contains(p,'.material-posting','NEW');
+  await p.click('.material-posting button');
+  assert.equal(await p.inputValue('#book-form [name=order]'),'NEW');
+  assert.deepEqual(await download(p,'#book-source button',null),latest.buffer);
+  await p.click('#book-cancel');
+  await nav(p,'materials');
+  const prior=p.locator('#materials details').filter({hasText:'Order history'});
+  await prior.locator('summary').click();
+  await prior.locator('p').filter({hasText:'OLD'}).locator('button').click();
+  assert.equal(await p.inputValue('#book-form [name=order]'),'OLD');
+  assert.deepEqual(await download(p,'#book-source button',null),original.buffer);
+  await p.click('#book-cancel');
+  await nav(p,'settings');
+  await p.click('#data-backup summary');
+  const buffer=await download(p,'#export-backup',null);
+  const other=await p.context().browser().newPage();
+  try{
+    await other.goto(p.url());
+    await other.click('#data-backup summary');
+    await other.setInputFiles('#recover-file',{name:'orders.json',mimeType:'application/json',buffer});
+    await Promise.all([other.waitForEvent('load'),other.click('#apply-quote-review')]);
+    await nav(other,'materials');
+    await contains(other,'.material-posting','NEW');
+    await other.click('.material-posting button');
+    assert.deepEqual(await download(other,'#book-source button',null),latest.buffer);
+  }finally{await other.close()}
+},375);
+
+scenario('MANUALCOST','Save an expense directly from the library and reopen it without duplication.',async p=>{
+  await material(p);
+  await p.fill('#material-search','Red');
+  await p.click('.material-posting button');
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(()=>document.activeElement.matches('.material-posting button'));
+  await contains(p,'.material-posting','No expense recorded');
+  await p.click('.material-posting button');
+  assert.equal(+await p.inputValue('#book-form [name=cents]'),42);
+  await fill(p,'book-form',{account:'Card'});
+  await p.click('#book-form button.primary');
+  await p.waitForSelector('#book-dialog',{state:'hidden'});
+  await p.waitForFunction(()=>document.activeElement.matches('.material-posting button'));
+  assert.equal(await p.inputValue('#material-search'),'Red');
+  await contains(p,'.material-posting','Purchase recorded');
+  await p.click('.material-posting button');
+  await fill(p,'book-form',{cents:43});
+  await p.click('#book-form button.primary');
+  await p.waitForSelector('#book-dialog',{state:'hidden'});
+  assert.deepEqual((await state(p)).transactions.map(t=>t.cents),[4300]);
+  await nav(p,'bookkeeping');
+  await p.click('#missing');
+  await action(p,'#book-rows','Details');
+  await p.setInputFiles('#book-form [name=files]','assets/dacha-craft-logo.jpg');
+  await p.click('#book-form button.primary');
+  await p.waitForSelector('#book-dialog',{state:'hidden'});
+  assert.equal(await p.locator('#book-rows button').count(),0);
+});
+
+scenario('RECEIPTCONFLICT','Retain receipt inputs after a failed save and recheck a duplicate posted from another tab.',async p=>{
+  const other=await p.context().newPage();
+  try{
+    await other.goto('/');
+    const file=await supplierDocument(p,'BG409');
+    for(const tab of [p,other]){
+      await nav(tab,'materials');
+      await tab.click('#material-import-panel summary');
+      await tab.setInputFiles('#material-import-files',file);
+      await tab.waitForSelector('#receipt-rows article');
+      await tab.fill('#material-import-account','Bank');
+    }
+    await p.evaluate(()=>{
+      const set=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(k,v){
+        if(k==='dacha-craft-workspace-v1'){
+          Storage.prototype.setItem=set;
+          throw new DOMException('Full','QuotaExceededError');
+        }
+        return set.call(this,k,v);
+      };
+    });
+    await p.click('#confirm-receipts');
+    await contains(p,'#receipt-feedback','storage is full');
+    assert.equal((await state(p))?.transactions.length??0,0);
+    assert.equal(await p.inputValue('#material-import-account'),'Bank');
+    await other.click('#confirm-receipts');
+    await contains(other,'#receipt-result','Saved 1');
+    await p.click('#confirm-receipts');
+    await contains(p,'#receipt-feedback','already recorded');
+    assert.ok(await p.isDisabled('#confirm-receipts'));
+    assert.equal((await state(p)).transactions.length,1);
+  }finally{await other.close()}
+});
+
+scenario('QUEUE','Advance through filtered purchases after a valid save only.',async p=>{
+  await nav(p,'materials');
+  await p.click('#material-import-panel summary');
+  await p.setInputFiles('#material-import-files',await Promise.all(['BG600','BG700'].map(n=>supplierDocument(p,n,'20.00',false))));
+  await contains(p,'#receipt-rows','BG700');
+  await p.click('#confirm-receipts');
+  await contains(p,'#receipt-result','Saved 2');
+  await nav(p,'bookkeeping');
+  await p.click('#book-review-count');
+  await p.locator('#book-rows button').first().click();
+  const order='#book-form [name=order]',first=await p.inputValue(order);
+  await p.click('#book-next');
+  assert.equal(await p.inputValue(order),first);
+  await fill(p,'book-form',{paid:'2026-12-02',account:'Card'});
+  await p.evaluate(()=>{
+    const original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){
+      if(key==='dacha-craft-workspace-v1'){
+        Storage.prototype.setItem=original;
+        throw new DOMException('Full','QuotaExceededError');
+      }
+      return original.call(this,key,value);
+    };
+  });
+  await p.click('#book-next');
+  await p.waitForFunction(()=>!!document.getElementById('book-error').textContent);
+  assert.equal(await p.inputValue(order),first);
+  assert.equal(await p.inputValue('#book-form [name=account]'),'Card');
+  for(let i=0;i<2;i++){
+    await fill(p,'book-form',{paid:'2026-12-02',account:'Card'});
+    await p.click('#book-next');
+    if(!i)await p.waitForFunction(v=>document.querySelector('#book-form [name=order]').value!==v,first);
+  }
+  await contains(p,'#book-feedback','All filtered transactions reviewed');
+},375);
+
+scenario('GUIDE','Reach local help by keyboard without losing edits.',async p=>{
+  for(const width of [1280,375]){
+    await p.setViewportSize({width,height:900});
+    for(const page of ['dashboard','materials']){
+      await nav(p,page);
+      const link=p.locator('.guide-link:visible').first();
+      const box=await link.boundingBox();
+      const title=await p.locator('h1:visible').first().boundingBox();
+      assert.ok(Math.abs(box.x-title.x-title.width-12)<1 && box.x+box.width<=width);
+      assert.ok(Math.abs(box.y+box.height/2-title.y-title.height/2)<1);
+    }
+  }
+  const check=async selector=>{
+    const link=p.locator(selector+' .guide-link').first();
+    const url=p.url();
+    const popup=p.waitForEvent('popup');
+    await link.press('Enter');
+    const guide=await popup;
+    try{
+      await guide.waitForSelector((await link.getAttribute('href')).slice(10),{timeout:5000});
+      const targets=await p.locator('.guide-link').evaluateAll(links=>links.map(a=>a.hash.slice(1)));
+      assert.equal(targets.length,16);
+      assert.deepEqual(await guide.evaluate(ids=>ids.filter(id=>!document.getElementById(id)),targets),[]);
+      assert.equal(p.url(),url);
+    }finally{await guide.close()}
+  };
+  await nav(p,'quote');
+  await p.fill('#product','Unsaved');
+  await check('#quote-view');
+  assert.equal(await p.inputValue('#product'),'Unsaved');
+  await saveOrder(p);
+  await p.click('#saved-quotes a.saved-quote-title');
+  await p.waitForURL('**/quotes/*');
+  await check('#saved-view');
+  await p.goto('/plan/calendar');
+  await check('#calendar-panel');
+  await nav(p,'bookkeeping');
+  await p.click('#book-add');
+  await p.fill('#book-form [name=vendor]','Unsaved');
+  await check('#book-form');
+  assert.equal(await p.inputValue('#book-form [name=vendor]'),'Unsaved');
+},375);
+
+scenario('ITEMPHOTOS','Check card placement and separate finished thumbnails by product and document.',async p=>{
+  const file='assets/dacha-craft-logo.jpg';
+  await expose(p,'#load-sample');
+  await p.click('#load-sample');
+  await expose(p,'#quote-email');
+  await p.fill('#quote-email','customer.name27@example.com');
+  await p.setInputFiles('#quote-photo-file',file);
+  await p.waitForFunction(()=>!document.querySelector('#quote-photo-preview').hidden);
+  await p.click('#preview-customer-quote');
+  await p.waitForSelector('#customer-product-image');
+  for(const media of ['screen','print']){
+    await p.emulateMedia({media});
+    const image=await p.locator('#customer-product-image').boundingBox();
+    const cell=await p.locator('#customer-quote-items td').first().boundingBox();
+    assert.ok(image.x+image.width<=cell.x);
+    assert.ok(await p.locator('.document-email dd').evaluate(d=>{const r=document.createRange();r.selectNodeContents(d);return r.getClientRects().length===1}));
+  }
+  await p.emulateMedia({media:'screen'});
+  await p.click('#back-from-customer');
+  await expose(p,'#save-product-recipe');
+  await p.click('#save-product-recipe');
+  await p.waitForFunction(()=>document.querySelector('#pick-product').options.length>1);
+  await p.selectOption('#pick-product',{index:1});
+  await p.click('#add-order-item');
+  await p.fill('#order-extras [data-item=product]','Extra tag');
+  await p.click('#preview-customer-quote');
+  await checkCustomerPdf(p,'Extra tag');
+  const thumbs=p.locator('#customer-quote-items .item-photo');
+  assert.ok(await p.isVisible('.customer-logo'));
+  assert.ok(await p.isHidden('.customer-masthead .brand-name'));
+  assert.equal(await thumbs.count(),2);
+  await p.click('#back-from-customer');
+  await p.click('#finalize-quote');
+  await action(p,'#saved-quotes','Mark accepted');
+  const openRequest=async()=>{
+    await action(p,'#saved-quotes','Preview payment request');
+    await p.click('#preview-payment-request');
+    await p.waitForSelector('#photo-item');
+  };
+  await openRequest();
+  assert.equal(await thumbs.count(),0);
+  await p.selectOption('#photo-item','1');
+  await p.setInputFiles('#receipt-photo-file',file);
+  await thumbs.first().waitFor();
+  await p.selectOption('#photo-size','175');
+  await contains(p,'#receipt-photo-status','Photo size saved');
+  await p.click('#back-from-customer');
+  await openRequest();
+  assert.equal(await p.inputValue('#photo-size'),'175');
+  assert.equal(await thumbs.first().getAttribute('alt'),'Extra tag');
+  await p.click('#back-from-customer');
+  await action(p,'#saved-quotes','Record payment');
+  await p.click('#use-full-payment-balance');
+  await p.locator('#quote-payment-form button').last().click();
+  await action(p,'#saved-quotes','View receipts');
+  assert.equal(await thumbs.count(),0);
+  assert.equal(await p.inputValue('#photo-size'),'100');
+  assert.ok(await p.isHidden('#photo-size-label'));
+  for(const idx of ['0','1']){
+    await p.selectOption('#photo-item',idx);
+    await p.setInputFiles('#receipt-photo-file',file);
+    await thumbs.nth(Number(idx)).waitFor();
+  }
+  await p.reload();
+  await nav(p,'quotes');
+  await action(p,'#saved-quotes','View receipts');
+  assert.equal(await thumbs.count(),2);
+  assert.match(await download(p,'#email-receipt-pdf'),/application\/pdf/);
+  await p.setViewportSize({width:375,height:900});
+  assert.ok(await p.locator('.document-products').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+});
+
+scenario('COLLECTIONS','Track deposits, reminders and final collections separately from job stage.',async p=>{
+  await nav(p,'settings');
+  await p.selectOption('#business-form [name=paymentDays]','7');
+  await p.click('#business-save');
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('dacha-craft-workspace-v1'))?.business?.paymentDays===7);
+  await saveOrder(p);
+  const job=label=>action(p,'#saved-quotes',label);
+  const back=()=>p.click('#back-from-customer');
+  const pay=async amount=>{
+    await job('Record payment');
+    await fill(p,'quote-payment-form',{amount,method:'Cash'});
+    await p.locator('#quote-payment-form').evaluate(f=>f.requestSubmit());
+    await p.waitForSelector('#quote-payment-dialog',{state:'hidden'});
+  };
+  const mark=async()=>{
+    await p.click('#mark-request-sent');
+    await contains(p,'#collection-status','recorded as sent');
+    assert.ok(await p.isDisabled('#mark-request-sent'));
+  };
+  await job('Mark accepted');
+  await contains(p,'#saved-quotes','Request not sent');
+  await job('Preview payment request');
+  await p.selectOption('#payment-request-form [name=kind]','percent');
+  await fill(p,'payment-request-form',{percent:50});
+  await p.click('#preview-payment-request');
+  const today=await p.inputValue('#collection-form [name=sent]');
+  const day=n=>new Date(Date.parse(today)+n*86400000).toISOString().slice(0,10);
+  assert.equal(await p.inputValue('#collection-form [name=due]'),day(7));
+  await fill(p,'collection-form',{recipient:'buyer@example.test',sent:day(-8)});
+  await contains(p,'#customer-quote-meta','buyer@example.test');
+  assert.equal(await p.inputValue('#collection-form [name=due]'),day(-1));
+  await checkCustomerPdf(p,'Payment due');
+  assert.ok(!(await state(p)).quotes[0].requests);
+  assert.ok(await p.locator('#collection-form').evaluate(f=>f.scrollWidth<=f.clientWidth+1));
+  await mark();
+  await back();
+  await pay(20);
+  await contains(p,'#saved-quotes','Deposit requested');
+  await contains(p,'#saved-quotes','$30.00');
+  await nav(p,'dashboard');
+  await contains(p,'#dashboard-tasks','$30.00 overdue');
+  await nav(p,'today');
+  await p.selectOption('#today-filter','followup');
+  await contains(p,'#today-list','Deposit overdue');
+  await action(p,'#today-list','Send reminder');
+  await contains(p,'#customer-quote-totals','$30.00');
+  assert.ok(decodeURIComponent(await p.getAttribute('#email-receipt','href')).includes('payment reminder'));
+  await mark();
+  await back();
+  await nav(p,'quotes');
+  await job('Send reminder');
+  assert.ok(await p.isDisabled('#mark-request-sent'));
+  await back();
+  await pay(30);
+  await contains(p,'#saved-quotes','Deposit received');
+  await job('Mark completed');
+  await job('Preview payment request');
+  await mark();
+  await back();
+  await p.reload();
+  await nav(p,'quotes');
+  await job('Preview payment request');
+  assert.ok(await p.isDisabled('#mark-request-sent'));
+  await back();
+  await pay(50);
+  await contains(p,'#saved-quotes','Paid in full');
+  await p.click('.request-history summary');
+  await contains(p,'.request-history','buyer@example.test');
+  const log=(await state(p)).quotes[0].requests;
+  assert.deepEqual(log.map(e=>[e.type,e.amount,e.due]),[['Deposit',5000,day(-1)],['Deposit',3000,day(-1)],['Balance',5000,day(7)]]);
+  await p.selectOption('#saved-quote-payment','requested');
+  await contains(p,'#saved-quotes','No matching');
+},375);

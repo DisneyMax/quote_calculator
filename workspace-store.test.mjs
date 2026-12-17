@@ -162,3 +162,17 @@ test("folder backup checks permissions and verifies a daily file after writing",
  assert.equal(text,"copy");
  assert.notEqual(await recoveryDigest(text),await recoveryDigest("damaged"));
 });
+
+test("Supplier receipt attachments are prepared only after conflict checks and rolled back on storage failure",async()=>{
+  const store=fixture(),initial=store.read();
+  const saved=await store.save(initial,initial.data);
+  let writes=0,undo=0;
+  const prepare=async()=>{writes++;return async()=>{undo++;}};
+  await assert.rejects(store.save(initial,initial.data,prepare),WorkspaceConflict);
+  assert.equal(writes,0);
+  store.failWrites(new Error("Unavailable"));
+  await assert.rejects(store.save(saved,saved.data,prepare),/Unavailable/);
+  assert.equal(writes,1);
+  assert.equal(undo,1);
+  assert.equal(store.bytes(),saved.raw);
+});

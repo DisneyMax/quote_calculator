@@ -112,7 +112,7 @@ Use disposable browser profiles throughout. Record the browser, fixture, expecte
 **Verified December 15, 2026.** Dashboard is the default workspace. The financial cards open the source register or job filters. Today's priorities link to due production, pending shipments, overdue payments, low stock and bookkeeping review. Quick actions reuse the quote editor, payment flow, expense form and material library.
 
 - Month-to-date figures use reviewed cash events through today in local time. Revenue excludes collected sales tax and nets customer refunds. Expenses include processing fees and deduct supplier refunds. Net cash includes tax collected.
-- Outstanding balances include accepted and completed jobs across all dates. Deposits are considered due upon acceptance and remaining amounts upon completion. Only amounts outstanding after their due day are overdue. Unscheduled work remains in the calendar. Shipping counts jobs with at least one pending shipment due through today.
+- Outstanding balances include accepted and completed jobs across all dates. Phase 28.8 uses the due date on the recorded request for overdue calculations. Only amounts outstanding after their due day are overdue. Unscheduled work remains in the calendar. Shipping counts jobs with at least one pending shipment due through today.
 - 24 automated tests passed. Isolated Chrome verified the landing page, all nine links, quick actions, draft preservation, single and multiple outstanding jobs, and desktop and narrow layouts. A $225 order with a $100 payment, $25 refund and $13 expenses produced $75 revenue, $62 net cash and $150 outstanding. No live data was edited.
 
 ## Phase 12 · Automatic inventory reservations
@@ -201,7 +201,7 @@ Chrome verified two wallet variants with per-destination allocations, a draft ro
 
 ## Phase 23 · Automatic backups and data recovery
 
-Verified December 15, 2026. Open Quotes and jobs → Data & backup. Each successful save queues a browser recovery point with customer records, photos, timed work, stock, payments and supporting files. The latest 12 points and one per day for the latest seven backup days are retained. Clearing site data can remove every browser copy. Use Choose backup folder for an optional verified daily JSON file in a dedicated subfolder, or download a portable copy. Folder permission may need renewal. No external destination is selected automatically.
+Verified December 15, 2026. Open Settings → Data & backup. Each successful save queues a browser recovery point with customer records, photos, timed work, stock, payments and supporting files. The latest 12 points and one per day for the latest seven backup days are retained. Clearing site data can remove every browser copy. Use Choose backup folder for an optional verified daily JSON file in a dedicated subfolder, or download a portable copy. Folder permission may need renewal. No external destination is selected automatically.
 
 Review a browser point or a JSON file before replacing the workspace. Full recovery checks attachments, protects current records, checks for concurrent changes and reloads the app. Unsaved edits are lost on confirmed replacement. The separate merge workflow remains available.
 
@@ -221,6 +221,12 @@ Phase 24 is verified. Phases 25–29 cover bookkeeping. The previous roadmap con
 | 28. Reconciliation | Local checks passed | Statement close, reporting and evidence exports. |
 | 28.5. Unquoted production | Verified | Record complimentary items and standalone usage, deduct stock and include linked costs in actuals. |
 | 28.6. Configurable recipes | Verified | Choose compatible materials, split runs and substitute before posting job actuals. |
+| 28.7A. Supplier receipt preview | Verified locally | Confirm bookkeeping separately from material drafts and stock. |
+| 28.7B. Material purchase status | Verified locally | Show the current order’s status and open the correct transaction. |
+| 28.7C. Review navigation | Verified locally | Return to the originating material or advance through a filtered queue. |
+| 28.7D. Quick filters | Verified locally | Find unpaid work, packed shipments, unmatched bank activity and missing receipts. |
+| 28.7E. Contextual help | Verified locally | Open relevant guide sections without losing edits. |
+| 28.8. Collections tracking | Verified locally | Sent requests, terms, follow-up queues and reminder history. |
 | 29. Marketplace payouts | Planned | Batch settlements and integration assessment. |
 | 30. Customer portal | Planned | Share a specific quote revision and collect a decision online. |
 | 31. Analytics and forecasting | Planned | Use actual sales, costs and capacity to improve the monthly plan. |
@@ -334,6 +340,72 @@ Edit active standalone and job-linked runs in place. Preserve the original job, 
 ### Automatic recipe price checks
 
 Verified locally on December 16, 2026 with 97 Node tests and 46 browser scenarios passing. The recipe editor checks linked materials and shop rates on load and after edits. It distinguishes current, changed and missing rates and previews the cost and profit impact before applying changes. The selling price remains unchanged.
+
+## Phase 28.7 · Usability follow-up
+
+**A through E verified locally December 17, 2026.** Based on CODEX_USABILITY_FOLLOW_UP.md, DACHA_CRAFT_CALCULATOR_USER_GUIDE.md and the current calculator. Deliver A through E in order before Phase 29. Keep the existing Phase 29–33 numbering. A and B form the first usable release. No changes to historical postings or inventory on upgrade.
+
+### 28.7A · Preview supplier receipts before saving
+
+**Verified December 17, 2026.** Selection stages PDFs in memory. Confirmation commits grouped purchases and attachments independently of stock. RECEIPTS and RECEIPTCONFLICT passed for batch overrides, cancellation, duplicate confirmation, an unpaid invoice, conflicting totals, a failed write and a cross-tab reimport. Missing order numbers use the file digest and require review. Different files without order numbers cannot be reliably combined.
+
+1. Separate parsing from saving. Stage selected files, extracted evidence and material drafts in memory. Preserve CSV/JSON material-only imports. Display rejected files individually. Cancel drops staged data without writing transactions, attachments or stock.
+2. Show one row per supplier document with supplier, order number, total, transaction date, editable payment date, account, payment evidence, warnings and proposed action. Distinguish create, attach to existing purchase, duplicate with no changes and Needs review. Show the original document for comparison.
+3. Default a payment date from a valid transaction date only with clear payment evidence. Allow one batch account and per-document overrides. Changing the default must retain explicit overrides. An invoice alone does not establish payment. Flag missing or contradictory totals, evidence, dates and accounts.
+4. Use books.mjs orderId and mergeOrder against both saved purchases and earlier rows in the batch. Resolve conflicting inputs for the same order together. Preserve confirmed amounts, payment details and matches. Route unresolved evidence to Needs review without silently replacing the prior posting. Do not merge documents with missing identifiers by supplier name alone.
+5. Offer explicit purchase confirmation separate from Save ready materials and purchase-order receiving. Recheck the workspace revision before committing, recompute the preview if another tab changed it and prevent double submission. Reuse attachment storage, confirmPurchase, validateEntry and persist. On failure keep the review editable, clean up only newly staged unreferenced files and allow safe retry.
+
+**Acceptance.** Test two accounts and dates, an unpaid invoice, conflicting totals, a missing order number, cancel, failed save, stale tab and double click. Import an order and its invoice together and again later. Expect one purchase per supplier/order, downloadable original PDFs, no duplicate posting and unchanged inventory until separately received. Extend PDF and BULK scenarios and unit tests for order merging.
+
+### 28.7B · Show material purchase status
+
+**Verified December 17, 2026.** POSTING and MANUALCOST passed for two orders on one material, direct and historical purchase access, manual expense updates, and byte-exact PDF downloads after portable restore. The full run passed 102 Node tests and 52 browser scenarios with 88.40% combined coverage. Ran both test scripts directly because npm was unavailable. Browser fixtures used generated BuckleGuy documents. No live supplier records were used.
+
+- Prefer the current source’s supplier/order identity. Use materialSources for historical entries. Show the current order number when available. Avoid falling back to an unrelated older order or manual expense. For manual materials reuse the existing material-expense ID.
+- Show **Purchase recorded**, **Needs review** (including pending evidence), or **No expense recorded**. Use descriptive text and a keyboard-accessible link to the exact record or prefilled expense form. Keep past purchases accessible from Order history. Recalculate on save, import and review.
+- Verify a multi-order material, identical order numbers from different suppliers, pending evidence, a manual expense saved twice, missing links and long names at phone and desktop widths. Confirm each history link downloads the right receipt and no duplicate expense appears.
+
+### 28.7C · Keep review context
+
+**Verified locally.** MANUALCOST, POSTING and QUEUE cover library focus, historical purchases, invalid submissions, a failed write and completion. The transaction editor opens over the mounted material list. Capture the material ID, triggering control, filter values and scroll position. After save, cancel or Escape, restore focus after rendering. If the original row is unavailable, focus the nearest result or search field. Keep invalid and failed saves in the dialog with edits intact.
+
+Add **Save and review next** in Bookkeeping’s Needs review queue. Preserve ordinary Save. Use the filtered register’s stable row IDs and sort order. Only advance after successful persistence, recompute eligibility, skip resolved rows and show an explicit completion message when the filtered queue empties. Keep unpaid-job actions separate from transaction editing.
+
+**Acceptance.** Check filtered library return after save, cancel and Escape, validation and storage failures, a row resolved by another tab and the last filtered review item. Ensure keyboard focus and scroll survive rerendering.
+
+### 28.7D · Quick filters
+
+**Verified locally.** SHIP, MATCH and MANUALCOST cover packed shipment removal, partial and full payment, browser Back, matching and attaching evidence.
+
+| Shortcut | Inclusion rule | Verify removal or refresh |
+|---|---|---|
+| Awaiting payment | Reuse Outstanding orders via jobPaymentsDue for accepted or completed jobs with an open balance. | A partial payment reduces the balance. Full payment or cancellation removes the job. |
+| Ready to ship | A non-cancelled accepted or completed job with at least one packed destination. | Show remaining packed destinations. Remove the job after the last packed destination ships or is delivered. |
+| Unmatched activity | Open imported bank lines in the Inbox. Exclude linked, ignored and possible duplicate lines per banking.mjs. | Match, undo and ignore refresh the list and counts. |
+| Missing receipts | Expenses and purchases requiring evidence without a supporting file, including personally paid business expenses. Exclude transfers, customer payments and unpaid-job reminders. | Attaching evidence removes the entry without clearing unrelated review flags. |
+
+Show active shortcuts with text and pressed state, combine with compatible search and filters, and provide a clear reset. Preserve the selection through detail views and Back. Test empty results, conflicting filters, partial payments, multi-address fulfillment and working from a narrow screen.
+
+### 28.7E · Contextual help
+
+**Verified locally.** GUIDE checks 16 targets, keyboard access, nested routes and unsaved edits. The local Help page renders DACHA_CRAFT_CALCULATOR_USER_GUIDE.md. Regression passed 102 Node tests and 54 Chrome scenarios with 88.08% combined line coverage. Dedicated tests for another tab resolving the active queue item and multiple packed destinations in the same filter remain outstanding.
+
+- Serve the guide locally as readable HTML with stable heading IDs and an absolute local path. Explicitly allow the guide route and assets in serve.ps1 and qa/run.mjs. Keep the Markdown as the source, escape content when rendering and verify anchors during tests.
+- Map every workspace, including Today, Dashboard, Calendar and Settings, to a relevant section. Add accessible, descriptive Help links beside the relevant Bookkeeping controls. Open in a new tab with an announced destination so unsaved forms and the original route remain intact.
+- Verify every link and target from a fresh browser session, nested job and calendar routes, keyboard navigation, and unsaved quote and transaction forms. Check a clean checkout includes the guide and requires no external service.
+
+### Verification and status after each phase
+
+Add matching requirement IDs in docs/REQUIREMENTS.md and browser scenarios in qa/scenarios.mjs. Update docs/TESTING.md and the user guide. Run focused tests and npm run test:all using disposable browser profiles and synthetic documents. Check desktop and mobile layouts. For A–C also exercise backup/restore, attachment downloads and conflicting writes. Record the date, tests actually run, results, remaining gaps and roadmap status after each phase. Keep untested steps marked pending.
+
+## Phase 28.8 · Payment requests and collections tracking
+
+Verified locally December 17, 2026. All 104 Node tests and 56 Chrome scenarios passed with 87.91% combined line coverage. Collections run independently of production stages. One active request per order, with append-only sent and reminder records. A later confirmed request replaces the active collection target while retaining the original record. Payment events determine the outstanding amount, including partial payments and refunds. Unsent amounts never become overdue just because production has finished.
+
+- Payment terms default to immediate with 7, 14 and 30 day options. Each request can override the deadline. Follow-up dates stay internal.
+- Sent and reminder actions require manual confirmation. Drafts, downloads and previews have no delivery side effects. Existing records need no migration. No background email service is used.
+- Job filters, dashboard shortcuts and Today share the same status calculations. Payment requests never post income or change inventory.
+- Automated verification covers the deposit-to-completion workflow, reminder history, duplicate prevention, partial payments, refunds, new shipping charges and document privacy. See docs/TESTING.md.
 
 ## Phase 29 · Marketplace payouts and future integrations
 

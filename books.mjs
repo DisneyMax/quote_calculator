@@ -12,7 +12,9 @@ export function supplierSummary(lines) {
     const match = line.trim().match(/^(sub\s*total|discounts?|shipping(?: & handling)?|(?:sales )?tax|fees?|grand total|order total|total paid|total)\s*:?\s*-?\s*\$?([\d,]+\.\d\d)(?:\s*USD)?$/i);
     if (!match) continue;
     const field = ["subtotal","discount","shipping","tax","fee"].find(k=>match[1].toLowerCase().replaceAll(" ","").includes(k)) || "total";
-    totals[field] = Math.round(Number(match[2].replaceAll(",","")) * 100);
+    const amount=Math.round(Number(match[2].replaceAll(",","")) * 100);
+    if(totals[field]!=null&&totals[field]!==amount)totals.conflict=true;
+    totals[field]=amount;
     if (/paid/i.test(line)) totals.evidence = line;
   }
   return totals;
@@ -28,7 +30,7 @@ export function mergeOrder(old, source, file, estimate) {
   const merged={...row.charges};
   const conflicts=[];
   for(const [key,value] of Object.entries(charges)){
-    if(key==="evidence") continue;
+    if(key==="evidence"||key==="conflict") continue;
     if(merged[key]!=null && merged[key]!==value) conflicts.push(key);
     else merged[key]=value;
   }
@@ -206,10 +208,157 @@ export function monthToDate(rows,today){
   return totals;
 }
 
-export function paymentPriority(stage,balance,depositRemaining,accepted,completed,today){
-  const outstanding=["accepted","completed"].includes(stage)&&balance>0;
-  const finalLate=stage==="completed" && completed && completed<today;
-  const depositLate=depositRemaining>0 && accepted && accepted<today;
-  const overdue=outstanding ? finalLate?balance:depositLate?Math.min(balance,depositRemaining):0 : 0;
-  return {outstanding,overdue};
+export function validateRequests(events=[]){
+  if(!Array.isArray(events))throw Error("Invalid payment request history.");
+  const day=s=>typeof s==="string"&&/^\d{4}-\d\d-\d\d$/.test(s)&&
+    Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+  let previous;
+  for(const event of events){
+    const {sent,due,follow,email,amount,paid,type,reminder}=event??{};
+    if(!day(sent)||!day(due)||!day(follow)||follow<sent||typeof reminder!=="boolean"||
+      !["Deposit","Balance","Full payment"].includes(type)||
+      !Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(paid)||paid<0||
+      !Number.isSafeInteger(amount+paid)||typeof email!=="string"||email.length>254||
+      (email&&!/^[^\s@,;?]+@[^\s@,;?]+$/.test(email))||
+      (previous&&sent<previous.sent)||(!reminder&&due<sent)||
+      (reminder&&(!previous||previous.due!==due||previous.type!==type||
+        previous.amount+previous.paid!==amount+paid||sent===previous.sent)))
+      throw Error("Check the request dates, recipient and amount. Only one reminder per day is allowed.");
+    previous=event;
+  }
+}
+
+// Events snapshot the amount already paid. Later payments reduce the requested
+// portion only, so a deposit never makes the whole order overdue.
+export function collectionState(events,stage,total,balance,today,deposit=0){
+  const last=events?.at(-1);
+  const paid=total-balance;
+  const outstanding=balance>0&&["accepted","completed"].includes(stage);
+  const tracked=outstanding||balance>0&&["ready","sent"].includes(stage);
+  const requested=tracked&&last?Math.max(0,Math.min(balance,last.amount+last.paid-paid)):0;
+  const waiting=outstanding&&stage!=="completed"&&
+    (last?.type==="Deposit"?paid>=last.amount+last.paid:!last&&deposit>0&&paid>=deposit);
+  const unsent=outstanding&&!waiting&&(!requested||
+    (requested<balance&&(stage==="completed"||last.type!=="Deposit")));
+  return {last,balance:outstanding?balance:0,outstanding,requested,unsent,
+    followup:requested>0&&last.follow<=today,
+    deadline:requested?last.due:"",deposit:last?.type==="Deposit",
+    overdue:requested&&last.due<today?requested:0};
+}
+
+export function receiptDate(source){
+  const parsed=Date.parse(source.date);
+  if(!Number.isFinite(parsed))return "";
+  const iso=new Date(parsed).toISOString().slice(0,10);
+  return /^\d{4}-/.test(source.date)&&source.date!==iso?"":iso;
+}
+
+export async function previewDocument(file){
+  return {name:file.name,id:await digest(await file.arrayBuffer())};
+}
+
+export function purchaseFor(transactions,source){
+  if(!source)return;
+  const key=orderId(source);
+  return transactions.find(t=>t.kind==="Purchase"&&
+    (key?orderId(t)===key:source.receiptId&&t.files.some(f=>f.id===source.receiptId)));
+}
+
+export function materialPosting(transactions,item,sources){
+  const source=item.source??sources.at(-1);
+  const purchase=purchaseFor(transactions,source);
+  const manual=transactions.find(t=>t.id==="material-expense:"+item.id&&t.kind==="Expense"&&
+    (!orderId(source??{})||orderId(t)===orderId(source)));
+  const entry=purchase??manual;
+  return {source,entry,status:!entry?"No expense recorded":needsReview(entry)?"Needs review":"Purchase recorded"};
+}
+
+// Build one proposed posting per order, even when several PDFs describe it.
+// Nothing in this function writes a file or changes the current workspace.
+export function receiptPlan(transactions,documents,defaultAccount=""){
+  const groups=new Map(),rows=[];
+  for(const doc of documents){
+    const {source,file,estimate}=doc;
+    const key=orderId(source)||"receipt:"+file.id;
+    if(!groups.has(key)){
+      const previous=purchaseFor(transactions,source);
+      groups.set(key,{previous,current:previous,issues:new Set(),payments:[],files:[]});
+    }
+    const group=groups.get(key);
+    const prior=group.current;
+    const fresh=mergeOrder(prior,source,file,estimate);
+    const duplicate=prior===fresh;
+    rows.push({group,duplicate,action:duplicate?"Already recorded or selected":prior?"Attach to existing purchase":"Create purchase"});
+    if(duplicate)continue;
+    group.files.push(doc);
+    const date=receiptDate(source);
+    const charges=source.charges??{};
+    group.current={...fresh,id:fresh.id||key,date:prior?.date||date};
+    if(!orderId(source))group.issues.add("Missing order number");
+    if(!date)group.issues.add("Missing transaction date");
+    if(charges.total==null)group.issues.add("Missing document total");
+    if(charges.conflict)group.issues.add("Conflicting totals on document");
+    if(fresh.issue?.startsWith("Check conflicting"))group.issues.add(fresh.issue);
+    if(prior?.issue?.toLowerCase().includes("conflict"))group.issues.add(prior.issue);
+    if(charges.evidence&&charges.total>0){
+      const account=(doc.account??defaultAccount).trim();
+      const paid=doc.paid||"";
+      if(!account)group.issues.add("Missing payment account");
+      if(!paid||receiptDate({date:paid})!==paid)group.issues.add("Missing payment date");
+      group.payments.push({account,paid});
+    }
+  }
+  const changes=[],files=[];
+  for(const g of groups.values()){
+    if(!g.files.length)continue;
+    const [payment]=g.payments;
+    if(!payment)g.issues.add("No clear payment evidence");
+    else if(g.payments.some(p=>p.account!==payment.account||p.paid!==payment.paid))g.issues.add("Conflicting payment details");
+    if(g.previous){
+      g.issues.add("Review new evidence. Existing posting retained");
+      if(g.previous.issue&&needsReview(g.previous))g.issues.add(g.previous.issue);
+    }
+    if(g.issues.size){
+      g.current={...g.current,issue:[...g.issues].join(" · ")};
+      if(!g.previous&&payment&&!g.issues.has("Conflicting payment details"))Object.assign(g.current,payment);
+    }else g.current=confirmPurchase(null,{...g.current,...payment,issue:""});
+    validateEntry(g.current);
+    changes.push(g.current);
+    files.push(...g.files);
+  }
+  const ids=new Set(changes.map(t=>t.id));
+  return {rows:rows.map(({group,action,duplicate})=>({action,duplicate,posting:group.current,previous:group.previous})),
+    changes,files,transactions:[...transactions.filter(t=>!ids.has(t.id)),...changes]};
+}
+
+// Called inside the workspace write lock, after revision and record validation.
+export async function storeReceiptFiles(documents){
+  const entries=await Promise.all(documents.map(async({file,blob})=>{
+    const bytes=await blob.arrayBuffer();
+    if(await digest(bytes)!==file.id)throw Error("File changed. Select the receipt again.");
+    return [file.id,bytes];
+  }));
+  const added=new Set();
+  const write=remove=>new Promise((resolve,reject)=>{
+    const open=indexedDB.open("dacha-documents",1);
+    open.onupgradeneeded=()=>open.result.createObjectStore("files");
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result;
+      const tx=db.transaction("files","readwrite"),store=tx.objectStore("files");
+      if(remove){
+        for(const id of added)store.delete(id);
+      }else for(const [id,bytes] of entries){
+        const request=store.getKey(id);
+        request.onsuccess=()=>{
+          if(request.result===undefined)added.add(id);
+          store.put(bytes,id);
+        };
+      }
+      tx.oncomplete=()=>{db.close();resolve()};
+      tx.onabort=()=>{db.close();reject(tx.error)};
+    };
+  });
+  await write(false);
+  return ()=>write(true);
 }

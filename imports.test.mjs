@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readMaterialImport,parseOrderText,applyImportedMaterial,matchesImport,importDocumentKey} from './material-import.mjs';
-import {receiptDraft,imagePagesToPdf} from './receipt-mail.mjs';
+import {receiptDraft} from './receipt-mail.mjs';
 
 test('Rocky Mountain thread colors and leather area ranges survive extraction',()=>{
   const [red,tan,hide]=parseOrderText(['ORDER RM123','Order summary',
@@ -47,7 +47,7 @@ test('Malformed tables, large imports and unknown orders fail before review',asy
   assert.throws(()=>parseOrderText(['BuckleGuy','Order Details']));
 });
 test('Email keeps Unicode descriptions, attaches a PDF and blocks injected headers and filenames',()=>{
-  const pdf=imagePagesToPdf([Uint8Array.from([255,216,255,217])],612,792);
+  const pdf=new TextEncoder().encode('%PDF-1.7\n%%EOF');
   const draft=receiptDraft('mailto:buyer@example.test?subject=Sample&body=Caf%C3%A9',pdf,'sample.pdf');
   assert.ok(draft.includes(Buffer.from('Café').toString('base64')));
   assert.match(draft,/application\/pdf/);

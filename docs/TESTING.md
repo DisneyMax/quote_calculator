@@ -95,3 +95,23 @@ Run `node --test unquoted.test.mjs` and `node qa/run.mjs "EXTRA|SLOTS"`. Verify 
 ### Automatic price checks
 
 Run `node --test catalog.test.mjs` and `node qa/run.mjs "PRICECHECK|CUT|REPRICE|RATES"`. Verify empty and custom-only recipes, missing materials, shop rate changes, saved costs, explicit review and cancellation, and unit conversions. The price checker also covers linked rates on additional products and split colors.
+
+### Supplier receipt preview and purchase status
+
+Run `node --test books.test.mjs workspace-store.test.mjs` and `node qa/run.mjs "RECEIPTS|RECEIPTCONFLICT|POSTING|MANUALCOST|PDF|BULK|MATERIALALIGN"`. The browser scenarios generate BuckleGuy PDFs in disposable profiles. Check the payment-account override, payment dates, unpaid and conflicting evidence, cancellation before attachment storage, double submission, failed writes, cross-tab conflicts and independent stock. Compare the downloaded PDFs byte for byte before and after a portable restore. Verify a manually recorded expense can be reopened and updated without duplication.
+
+### Phase 28.7C through E
+
+Run `node qa/run.mjs "POSTING|MANUALCOST|QUEUE|SHIP|MATCH|GUIDE"` in a disposable Chrome profile. Verify focus on return to the filtered library, failed-save recovery, the final review announcement, partial and full payment, Back navigation, shipment changes, attachment removal from Missing receipts, and Inbox matching. GUIDE checks the heading targets and opens new tabs with Enter on job, calendar, quote and transaction screens. The 2026-12-17 full run passed 102 Node tests and 54 Chrome scenarios. MATCH and QUEUE also passed separately after adding payment and storage-failure assertions.
+
+### Customer document photos
+
+Run `node qa/run.mjs "ITEMPHOTOS|DOCUMENT|PRICING|PHOTOS|MAIL"`. Check the single-item card under screen and print media, customer email width, independent prototype and finished photos, multi-item thumbnail placement after reload, mobile overflow and PDF draft downloads.
+
+### Customer PDF export
+
+Run `node qa/run.mjs "LIFE|MAIL|PHOTOS|DOCUMENT"`. The test server uses the same offline renderer as serve.ps1. Compare downloaded PDFs byte for byte with decoded MIME attachments. Extract text and links using PDF.js for each customer document type. Verify the saved footer, product names, social link and absence of internal costs and browser addresses. Also test the PowerShell route on localhost with a disposable browser profile, since the test harness bypasses its process and origin checks.
+
+### Phase 28.8 collections
+
+Run `node --test dashboard.test.mjs` and `node qa/run.mjs "COLLECTIONS|DAILY|FIXED|MAIL|METRICS|PHOTOS"`. The mobile COLLECTIONS scenario sets seven-day terms, backdates a deposit request, checks the attached PDF, records partial payment, follows up on the remaining deposit and clears the final balance. Check that private controls are absent from the PDF, that the workflow stage is unchanged by sending, and that duplicate attempts are blocked. Unit cases cover added shipping, refunds, cancellation, invalid history and deadline boundaries. External mail delivery is manual.

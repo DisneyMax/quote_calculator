@@ -99,3 +99,17 @@ Scope covers the local single-business calculator through Phase 24. Each row des
 |---|---|---|
 | BOOKALIGN | Compare short and long unpaid job names in Today and Bookkeeping at 1104, 860 and 375 pixels. | Buttons align in a dedicated column on desktop and below details on mobile without horizontal overflow. |
 | MATERIALALIGN | Expand and collapse More on a long material name with a supplier link at desktop and phone widths. | Record stock and More stay aligned. Supplier and Edit material share a row and height, and no controls overflow. |
+
+### Supplier receipt review and material purchase status
+
+| Scenario | Steps | Required outcome |
+|---|---|---|
+| RECEIPTS | Preview and cancel supplier PDFs, assign accounts and dates, confirm, reimport and attach a conflicting invoice. | File selection writes nothing. Each order has one purchase. Only supported payments post. Stock stays separate. |
+| POSTING | Save two orders against one material. Review the current purchase and open a historical PDF. | Both status links resolve by supplier and order. Original document bytes survive reload. |
+| MANUALCOST | Save a material expense and open it again. | The material shows Purchase recorded and a second save updates the original entry. |
+| RECEIPTCONFLICT | Fail a purchase write, retry in another tab and confirm the stale preview. | Failed save retains the draft, stale confirmation rechecks the order and only one copy is posted. |
+
+| QUEUE | Review two open invoices with Save and review next. | Invalid dates prevent advance. The last save announces completion. |
+| GUIDE | Follow Help from unsaved forms, a job and calendar. | All local targets resolve in a separate tab and edits remain intact. |
+| ITEMPHOTOS | Print a single product and reopen multi-item payment documents. | Email fits, the card stays together and thumbnails follow their own product and document. |
+| COLLECTIONS | Send a deposit request, record partial payment and a reminder, then request the final balance. | Deadlines and history persist, duplicates are blocked, partial balances update and paid jobs leave collection queues. |

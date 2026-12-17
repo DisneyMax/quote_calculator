@@ -140,10 +140,12 @@ export function dailyQueue(today, jobs, reviews) {
   const through = shiftDay(today, 6);
   const tasks = [];
   for (const {item, stage, payment} of jobs) {
-    if (!["accepted", "completed"].includes(stage)) continue;
-    if (payment.overdue > 0 && payment.deadline && payment.deadline < today) {
-      tasks.push({item, kind:"payment", date:payment.deadline, amount:payment.overdue, deposit:payment.deposit});
+    if(payment.unsent)tasks.push({item,kind:"unsent",amount:payment.balance});
+    if(payment.deadline&&(payment.requested||payment.overdue&&payment.deadline<today)){
+      tasks.push({item,kind:"payment",date:payment.deadline,amount:payment.requested||payment.overdue,
+        deposit:payment.deposit,late:!!payment.overdue,followup:payment.followup});
     }
+    if (!["accepted", "completed"].includes(stage)) continue;
     if(stage==="accepted" && item.production?.startedAt!=null) tasks.push({item,kind:"production"});
     if (!item.schedule) continue;
     const work = dueWork(stage, item.schedule, planSchedule(item.schedule), through);

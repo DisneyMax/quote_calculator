@@ -27,15 +27,30 @@ export function setupBank({get,save,el,format,rows,filtered,bundle,cash,outstand
     if([...select.options].some(o=>o.value===selected))select.value=selected;
   }
   let tab='register';
+  const unmatched=g('unmatched'),missing=g('missing');
+  for(const [button,name] of [[unmatched,'inbox'],[missing,'register']]){
+    button.onclick=()=>{
+      button.setAttribute('aria-pressed',String(button.getAttribute('aria-pressed')!=='true'));
+      show(name);
+    };
+  }
+  g('clear-books').onclick=()=>{
+    unmatched.setAttribute('aria-pressed','false');
+    missing.setAttribute('aria-pressed','false');
+    g('book-filters').reset();
+    show(tab);
+  };
   function show(name){
     tab=name;
+    if(name!=='inbox')unmatched.setAttribute('aria-pressed','false');
+    if(name!=='register')missing.setAttribute('aria-pressed','false');
     for(const b of g('bank-tabs').children){
       const on=b.dataset.bank===name;
       b.setAttribute('aria-pressed',String(on));
       g('bank-'+b.dataset.bank).hidden=!on;
     }
     message('');
-    render();
+    refresh();
   }
   for(const b of g('bank-tabs').children)b.onclick=()=>show(b.dataset.bank);
   const source=g('bank-source'),file=g('bank-file'),preview=g('bank-preview');
@@ -157,6 +172,7 @@ export function setupBank({get,save,el,format,rows,filtered,bundle,cash,outstand
     box.append(panel);
   }
   function evidence(id){
+    unmatched.setAttribute('aria-pressed','false');
     show('inbox');
     const row=[...g('bank-inbox-list').children].find(node=>node.dataset.line===id);
     if(row){
@@ -174,7 +190,8 @@ export function setupBank({get,save,el,format,rows,filtered,bundle,cash,outstand
     const repeats=new Map();
     const frequency=x=>JSON.stringify([x.account,x.description,x.amount]);
     for(const line of b.lines)if(!line.ignored)repeats.set(frequency(line),(repeats.get(frequency(line))||0)+1);
-    const pending=b.lines.filter(l=>!l.link&&!l.ignored);
+    const lines=unmatched.getAttribute('aria-pressed')==='true'?b.lines.filter(bank.isOpen):b.lines;
+    const pending=lines.filter(l=>!l.link&&!l.ignored);
     const safe=[...options].filter(([key,[c]])=>c?.safe&&(!c.peer||key<c.peer));
     const commit=async update=>{
       if(get()!==base)throw Error('This review has changed. Reopen the inbox.');
@@ -185,7 +202,7 @@ export function setupBank({get,save,el,format,rows,filtered,bundle,cash,outstand
       const details=safe.map(([key,[c]])=>b.lines.find(l=>l.id===key).description+' → '+c.evidence);
       if(confirm('Approve these links?\n'+details.join('\n')))await commit(bank.approve(base));
     }));
-    for(const l of b.lines.slice().reverse()){
+    for(const l of lines.slice().reverse()){
       const batch=b.imports.find(i=>i.id===l.batch);
       const card=el(l.link||l.ignored?'details':'article',null,'bank-card');
       card.dataset.line=l.id;
@@ -310,6 +327,7 @@ export function setupBank({get,save,el,format,rows,filtered,bundle,cash,outstand
     message(entries.length+' records exported with '+Object.keys(documents).length+' supporting files.');
   });
   function render(){
+    unmatched.textContent='Unmatched activity ('+current().lines.filter(bank.isOpen).length+')';
     if(tab==='inbox')renderInbox();
     if(tab==='rules')renderRules();
     const data=current();
@@ -321,5 +339,5 @@ export function setupBank({get,save,el,format,rows,filtered,bundle,cash,outstand
     file.disabled=!source.value;
     g('bank-history').replaceChildren(...data.imports.slice().reverse().map(b=>el('p',[account(b.account),b.file,b.at.slice(0,10),b.count+' rows'].join(' · '))));
   }
-  return {render,show,evidence};
+  return {render,show,evidence,resume:()=>show(tab)};
 }

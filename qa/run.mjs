@@ -4,6 +4,7 @@ import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { cases } from './scenarios.mjs';
 import { report } from './report.mjs';
+import { customerPdf } from '../server/customer-pdf.mjs';
 const require=createRequire(import.meta.url);
 const pw=existsSync('node_modules/playwright') ? require('playwright') :
   require(join(dirname(process.execPath),'../node_modules/playwright'));
@@ -14,11 +15,20 @@ const ids=cases.map(([id])=>id);
 if(new Set(ids).size!==ids.length)throw Error('Duplicate scenario IDs');
 for(const id of ids)if(!registry.includes('| '+id+' |'))throw Error('Missing requirement for '+id);
 for(const [,id] of registry.matchAll(/^\| ([A-Z]+) \|/gm))if(!ids.includes(id))throw Error('Missing scenario for '+id);
-const server=createServer((req,res)=>{
+const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
+  if(path==='/customer.pdf'&&req.method==='POST'){
+    try{
+      const chunks=[];
+      for await(const chunk of req)chunks.push(chunk);
+      const pdf=await customerPdf(browser,JSON.parse(Buffer.concat(chunks).toString()));
+      res.writeHead(200,{'Content-Type':'application/pdf'}).end(pdf);
+    }catch(error){console.error(error.message);res.writeHead(500).end()}
+    return;
+  }
   const file=path==='/'||routes.includes(path)||/^\/quotes\/[\w-]+$/.test(path)?'/index.html':path;
   if(!files.has(file)){res.writeHead(404).end();return}
-  res.setHeader('Content-Type',({'mjs':'text/javascript','html':'text/html','css':'text/css','jpg':'image/jpeg'})[file.split('.').pop()]);
+  res.setHeader('Content-Type',({'md':'text/plain','mjs':'text/javascript','html':'text/html','css':'text/css','jpg':'image/jpeg'})[file.split('.').pop()]);
   res.end(readFileSync('.'+file));
 });
 mkdirSync('test-results',{recursive:true});

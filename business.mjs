@@ -3,7 +3,7 @@ export const legacy = {
   logo:"/assets/dacha-craft-logo.jpg", accent:"#702d23", footer:"",
   email:"", phone:"", address:"", website:"", social:"https://www.instagram.com/dacha.craft/",
   visible:["social"], currency:"USD", locale:"en-US", instructions:"",
-  target:50, channel:"Direct", fee:0, fixed:0, validity:0, leadTime:"", deposit:"", amount:0
+  target:50, channel:"Direct", fee:0, fixed:0, validity:0, paymentDays:0, leadTime:"", deposit:"", amount:0
 };
 export const contacts=["email","phone","address","website","social"];
 export const profile=data=>data.business??legacy;
@@ -42,6 +42,7 @@ export function validateBusiness(p,snapshot=false){
     if(k==="social"||k==="website") require(/^https?:\/\/\S+$/i.test(p[k]) && URL.canParse(p[k]),"Use a full http or https link.");
   }
   if(snapshot) return;
+  require([0,7,14,30].includes(p.paymentDays??0),"Choose valid payment terms.");
   require(Array.isArray(p.visible)&&p.visible.every(k=>contacts.includes(k)),"Check contact visibility.");
   require(valid(p.channel,60)&&p.channel.trim()&&valid(p.leadTime),"Check sales channel and lead time.");
   for(const k of ["target","fee","fixed","amount","validity"])
